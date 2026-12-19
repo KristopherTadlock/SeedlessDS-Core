@@ -12,7 +12,7 @@ Classification summary: 91 system-provided, 36 GL,
 
 ## Android-only (2)
 
-No Linux equivalent under the same name. `__android_log_print` is liblog; the Linux replacement is the platform log callback declared in `include/seedlessds/platform.h` (currently NULL/uncalled). `slCreateEngine` is OpenSL ES; Linux audio goes through the platform audio interface (SDL/ALSA), not this symbol. Both are called from shared code today (`src/frontend/audio_out.c`, `src/gpu/gpu3d/gpu3d.c`, `src/frontend/archive/archive.c`, `src/platform/crash_report.c`), so removing them is a seam change, not a link change.
+No Linux equivalent under the same name. `__android_log_print` is liblog; the Linux replacement is the platform log callback declared in `include/seedlessds/platform.h` (currently NULL/uncalled). `slCreateEngine` is OpenSL ES; Linux audio goes through the platform audio interface (SDL/ALSA), not this symbol. `__android_log_print` is called from shared code today (`src/gpu/gpu3d/gpu3d.c`, `src/frontend/archive/archive.c`) and platform code (`src/platform/crash_report.c`); `slCreateEngine` only from `src/frontend/audio_out.c`. Removing them is a seam change, not just a link change. (Category naming: design doc said "SDL-provided"; the 36 GL symbols are GLES2 entry points, named as such here.)
 
 | Symbol |
 |---|
