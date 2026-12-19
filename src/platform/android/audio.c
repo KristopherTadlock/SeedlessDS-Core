@@ -8,7 +8,7 @@
 #include "frontend/frontend.h"
 #endif
 #include <string.h>
-#include "platform/android/audio.h"
+#include "platform/audio.h"
 #include "frontend/audio_out.h"
 #include "frontend/mic_default_sample.h"
 #include "core_internals.h"

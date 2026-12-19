@@ -17,7 +17,7 @@ nds_t nds_machine __attribute__((aligned(0x4000)));
 #define CPU(p) ((arm_t *)(p))
 #include <string.h>
 #include <stdarg.h>
-#include "platform/android/audio.h"
+#include "platform/audio.h"
 #include "frontend/archive/progress.h"
 #include "core_internals.h"
 #include "mem_access.h"
