@@ -3,7 +3,7 @@
 #include "hires_runtime.h"
 #include "blob_symbols.h"
 #include "core/nds_state.h"
-#include "platform/android/audio.h"
+#include "platform/audio.h"
 #include "frontend/audio_out.h"
 #include "mem_access.h"
 

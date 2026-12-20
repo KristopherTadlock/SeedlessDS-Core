@@ -8,7 +8,7 @@
 #include "dma.h"
 #include <string.h>
 #include <stddef.h>
-#include "platform/android/audio.h"
+#include "platform/audio.h"
 #include "core_internals.h"
 #include "mem_access.h"
 
