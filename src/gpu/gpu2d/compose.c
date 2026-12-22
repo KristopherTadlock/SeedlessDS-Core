@@ -3200,15 +3200,29 @@ void gpu2d_compose_gen_row_ramp_q30(uint32_t *param_1, unsigned char *param_2,
 
         uint64_t c0 = ((uint64_t)(uint32_t)c) << 30;
 
+        int32_t remaining = (int32_t)n;
+        uint32_t *q = dst;
+#ifdef __ARM_NEON
+        /* Written with intrinsics because GCC 14 vectorises the loop below
+         * wrongly: every group of four becomes a0, a1, a0, a1. */
+        uint64x2_t low = vcombine_u64(vcreate_u64(c0), vcreate_u64(c0 + step));
+        uint64x2_t high = vaddq_u64(low, vdupq_n_u64(step * 2u));
+        const uint64x2_t advance = vdupq_n_u64(step * 4u);
+        do {
+            vst1q_u32(q, vcombine_u32(vshrn_n_u64(low, 30), vshrn_n_u64(high, 30)));
+            low = vaddq_u64(low, advance);
+            high = vaddq_u64(high, advance);
+            q += 4;
+            remaining -= 4;
+        } while (remaining > 0);
+#else
         uint64_t a0 = c0;
         uint64_t a1 = c0 + step;
         uint64_t a2 = a1 + step;
         uint64_t a3 = a2 + step;
         uint64_t step4 = step * 4u;
 
-        int32_t remaining = (int32_t)n;
-        uint32_t *q = dst;
-        for (;;) {
+        do {
             q[0] = (uint32_t)(a0 >> 30);
             q[1] = (uint32_t)(a1 >> 30);
             q[2] = (uint32_t)(a2 >> 30);
@@ -3221,10 +3235,8 @@ void gpu2d_compose_gen_row_ramp_q30(uint32_t *param_1, unsigned char *param_2,
 
             q += 4;
             remaining -= 4;
-            if (!(remaining > 0)) {
-                break;
-            }
-        }
+        } while (remaining > 0);
+#endif
         dst = q + remaining;
 
         rows -= 1;
