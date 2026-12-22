@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "seedlessds/nds.h"
+#include "seedlessds/platform.h"
 
 #define CONFIG_FRAMESKIP_OFF (UINT64_C(1) << 5)
 
