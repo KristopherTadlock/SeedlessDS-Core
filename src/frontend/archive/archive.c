@@ -1606,6 +1606,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
     signed_size = core_lseek(descriptor, 0, 2);
     size = (uint64_t)signed_size;
     core_lseek(descriptor, 0, 0);
+    if (signed_size < 0x16) /* the end record alone is longer */
+        return -1;
 
     if (!core_mmap)
         core_mmap = (fn_mmap_16)sym_libc_mmap;
@@ -1654,7 +1656,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
         uint32_t offset_local;
         uint16_t len_file;
 
-        if (rd32((const void *)entry) != UINT32_C(0x02014b50))
+        if (entry + 46 > end_map ||
+            rd32((const void *)entry) != UINT32_C(0x02014b50))
             goto cleanup;
 
         offset_local = rd32((const void *)(entry + 42));

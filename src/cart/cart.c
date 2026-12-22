@@ -582,6 +582,22 @@ end:
 #undef HEADER
 #undef PATH
 
+/* A file that is no game, or only the first part of one: the programs in its
+ * header are not in the file or have no place in memory. */
+static int cart_header_is_usable(const rom_image_t *rom) {
+    /* The last page of a mapped file is there to its end. */
+    const uint64_t end = ((uint64_t)rom->size + 0xfffu) & ~UINT64_C(0xfff);
+
+    for (unsigned at = 32; at <= 48; at += 16) {
+        uint64_t offset = rd32(rom->data + at), length = rd32(rom->data + at + 12);
+        uint32_t address = rd32(rom->data + at + 8);
+
+        if (length != 0 && (offset + length > end || address >= 0x10000000u))
+            return 0;
+    }
+    return 1;
+}
+
 int cart_open_rom(cart_t *cart, char *path) {
 
     char *(*last)(const char *, int) = (char *(*)(const char *, int))sym_libc_strrchr;
@@ -619,7 +635,7 @@ int cart_open_rom(cart_t *cart, char *path) {
     }
 
     cart->rom = (rom_image_t *)f;
-    if (cart->rom->size < 0x200)
+    if (cart->rom->size < 0x200 || !cart_header_is_usable(cart->rom))
         return -1;
 
     {
