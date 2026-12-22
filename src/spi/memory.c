@@ -367,7 +367,12 @@ long spi_memory_mount(spi_memory_t *m, uint32_t type, unsigned char *buf,
 
     int fail = (f == 0);
     uint32_t n_read = 0;
-    if (!fail && core_fread(buf, size, 1, f) != 1) fail = 1;
+    /* A shorter file is still a save: the code below fills up what it lacks.
+     * Only a missing, empty or unreadable one starts blank. */
+    if (!fail && core_fread(buf, 1, size, f) == 0) {
+        core_fclose_8(f);
+        fail = 1;
+    }
 
     if (!fail) {
         uint32_t expected = (fb == 0) ? size : size + 122;
@@ -390,10 +395,11 @@ long spi_memory_mount(spi_memory_t *m, uint32_t type, unsigned char *buf,
             uint32_t cut = hit ? (uint32_t)(hit - buf) : n_read;
 
             core_memset(buf + cut, 255, size - cut);
-            uint32_t half = cut >> 14;
             uint32_t total = (size + SPI_MEMORY_SECTOR_BYTES - 1u) >> SPI_MEMORY_SECTOR_SHIFT;
-            core_memset(m->dirty_sectors, 0, (size_t)half * 4);
-            core_memset(m->dirty_sectors + half, 255, (size_t)(total - half) * 4);
+            core_memset(m->dirty_sectors, 0, (size_t)total * 4);
+            /* one bit for 512 bytes, and none behind the end of the data */
+            for (uint32_t block = cut >> 9; block < size >> 9; block++)
+                m->dirty_sectors[block >> 5] |= 1u << (block & 31u);
         }
     } else {
         core_memset(buf, 255, size);
@@ -407,8 +413,10 @@ long spi_memory_mount(spi_memory_t *m, uint32_t type, unsigned char *buf,
     void *nf = open_fn(copy, "rb+");
     if (nf == 0) {
         void *tmp = open_fn(copy, "wb");
-        core_fclose_8(tmp);
-        nf = open_fn(copy, "rb+");
+        if (tmp != 0) {
+            core_fclose_8(tmp);
+            nf = open_fn(copy, "rb+");
+        }
     }
     m->file = nf;
     m->status = 0;

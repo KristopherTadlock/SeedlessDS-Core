@@ -28,6 +28,7 @@ fi
 
 timeout 300 "$build/platform_test"
 timeout 300 "$build/ramp_test"
+timeout 300 "$build/save_test"
 
 run() {
     name=$1

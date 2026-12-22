@@ -19,7 +19,7 @@ target_include_directories(ramp_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
 add_executable(smoke smoke.c)
 target_link_libraries(smoke PRIVATE EGL)
 
-foreach(test platform_test ramp_test smoke)
+foreach(test platform_test ramp_test save_test smoke)
     target_link_libraries(${test} PRIVATE recon_fn)
     target_compile_definitions(${test} PRIVATE _GNU_SOURCE)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
