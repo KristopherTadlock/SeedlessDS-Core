@@ -1,6 +1,7 @@
 #ifndef SEEDLESSDS_PLATFORM_AUDIO_H
 #define SEEDLESSDS_PLATFORM_AUDIO_H
 
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -54,14 +55,26 @@ typedef struct platform_audio {
 
 extern platform_audio_t platform_audio_state;
 
-typedef const struct SLInterfaceID_ *SLInterfaceID;
+/* The audio device behind the core's buffer queue: OpenSL ES in
+ * platform/android/audio.c, the nds_platform_audio_t callbacks in
+ * platform/linux/audio.c. The device plays queued buffers in order and calls
+ * audio_out_queue_callback() after each one. */
+void platform_audio_open(platform_audio_t *audio);
+void platform_audio_close(platform_audio_t *audio);
+void platform_audio_play(platform_audio_t *audio, int playing);
+void platform_audio_clear(platform_audio_t *audio);
+void platform_audio_enqueue(platform_audio_t *audio, const void *samples, uint32_t bytes);
+void platform_audio_volume(platform_audio_t *audio, uint32_t millibel);
 
-extern const SLInterfaceID SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
-extern const SLInterfaceID SL_IID_BUFFERQUEUE;
-extern const SLInterfaceID SL_IID_ENGINE;
-extern const SLInterfaceID SL_IID_PLAY;
-extern const SLInterfaceID SL_IID_RECORD;
-extern const SLInterfaceID SL_IID_VOLUME;
+int platform_audio_mic_open(platform_audio_t *audio);
+int platform_audio_mic_ready(const platform_audio_t *audio);
+int platform_audio_mic_permitted(void);
+void platform_audio_mic_record(platform_audio_t *audio, int recording);
+void platform_audio_mic_clear(platform_audio_t *audio);
+void platform_audio_mic_enqueue(platform_audio_t *audio, void *samples, uint32_t bytes);
+
+/* Set while a microphone request waits for the user's permission. */
+extern atomic_int platform_audio_mic_waiting;
 
 #define PLATFORM_AUDIO (&platform_audio_state)
 #endif

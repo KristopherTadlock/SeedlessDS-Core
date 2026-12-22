@@ -101,6 +101,23 @@ void config_unpack_word(unsigned char *obj) {
     #undef FIELD
 }
 
+void platform_config_record_reset(void)
+{
+    nds_config_t *reg = &FRONTEND->machine->config;
+
+    reg->run_limit_enabled = 0;
+    reg->run_limit_ms = 0;
+
+    uint64_t clock = FRONTEND->run_limit_us;
+
+    if (clock != 0xffffffffffffffffULL) {
+
+        uint64_t value = clock / 1000u;
+        reg->run_limit_enabled = 1;
+        reg->run_limit_ms = value;
+    }
+}
+
 typedef unsigned long long (*fn_strtoull)(const char *, char **, int);
 
 void config_apply_hex_value_from_string(uint64_t param_1, unsigned char *param_2,

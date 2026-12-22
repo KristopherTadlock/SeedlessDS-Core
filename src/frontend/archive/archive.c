@@ -5,9 +5,6 @@
 #include <locale.h>
 #include <stdlib.h>
 #include <unistd.h>
-#if defined(__ANDROID__)
-#include <android/log.h>
-#endif
 #include <stdint.h>
 #include "hires_runtime.h"
 #include "seedlessds/nds.h"
@@ -647,7 +644,7 @@ static SRes archive_7z_allocation_status(const CSzCoderInfo *coder, uint32_t out
             return SZ_ERROR_DATA;
         required += props.dicSize;
     }
-#if defined(__ANDROID__)
+#if defined(__linux__)
     if (required == 0)
         return SZ_OK;
     FILE *info = fopen("/proc/meminfo", "r");
@@ -2244,11 +2241,7 @@ static void rar_error(rar_reader_t *reader, const char *message)
         message = archive_error_string(reader->archive);
     if (message == NULL)
         message = "Invalid or unsupported RAR archive";
-#if defined(__ANDROID__)
-    __android_log_print(ANDROID_LOG_ERROR, "reconDS", "RAR: %s", message);
-#else
-    fprintf(stderr, "RAR: %s\n", message);
-#endif
+    platform_log(NDS_LOG_ERROR, "RAR: %s", message);
 }
 
 static void rar_close(rar_reader_t *reader)

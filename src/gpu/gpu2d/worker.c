@@ -151,8 +151,6 @@ void gpu2d_worker_init(unsigned char *obj, unsigned char *ctx) {
     output->capture.bank_bits = 0;
     memset(output->capture.unmapped_2, 0, 4);
 
-    core_pthread_create(&output->worker_thread, 0, gpu2d_worker_thread_loop, obj);
-
     core_mutex_init(output->worker_mutex, 0);
     core_mutex_init(output->worker_mutex_done, 0);
     core_cond_init (output->worker_cond, 0);
@@ -160,6 +158,8 @@ void gpu2d_worker_init(unsigned char *obj, unsigned char *ctx) {
 
     output->worker_start = 0;
     output->worker_done = 0;
+
+    core_pthread_create(&output->worker_thread, 0, gpu2d_worker_thread_loop, obj);
 
     gpu2d_engine_init_slot(&gpu->engine[0], 0, gpu);
     gpu2d_engine_init_slot(&gpu->engine[1], 1, gpu);

@@ -1,0 +1,187 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The app fork supplies the replacement BIOS files (BSD-2-Clause), the game
+  # database and the shaders for the smoke test, and the Android build.
+  APP_REPOSITORY: KristopherTadlock/SeedlessDS
+  APP_COMMIT: 437c7f8b028893535907c45610e06cc54128f2c4
+
+jobs:
+  linux:
+    if: github.repository_owner == 'KristopherTadlock'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+          sparse-checkout: app/src/main/assets
+      - name: Install the compilers and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 clang lld ninja-build cmake \
+            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi
+          gcc-14 --version
+          clang --version
+
+      - name: Build with GCC 14
+        run: |
+          cmake -S tests/linux -B build/gcc -G Ninja -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build/gcc 2>&1 | tee build/gcc.log
+          echo "Warnings:"
+          grep -o '\[-W[^]]*\]' build/gcc.log | sort | uniq -c | sort -rn || true
+        shell: bash
+      - name: No Android symbol is left
+        run: |
+          library=build/gcc/librecon_fn.a
+          nm "$library" > build/symbols.txt
+          test "$(grep -c ' T ' build/symbols.txt)" -gt 1000
+          if grep -E '__android_|__system_property|ASharedMemory|ANative|AAsset|SL_IID_|slCreateEngine| (JNI_|Java_)' build/symbols.txt; then
+            echo "Android symbols in $library"
+            exit 1
+          fi
+          readelf -lW build/gcc/smoke | tee build/segments.txt | grep GNU_STACK
+          if grep GNU_STACK build/segments.txt | grep -q RWE; then
+            echo "The program asks for an executable stack"
+            exit 1
+          fi
+        shell: bash
+      - name: Run the tests
+        run: sh tests/linux/run.sh build/gcc app/app/src/main/assets out/gcc
+
+      # The reference: the Android build's compiler family. It also checks a
+      # build without network, from archives that are already there.
+      - name: Build with Clang, without network
+        run: |
+          mkdir -p build/archives
+          cp build/gcc/seedless_third_party/downloads/*.tar.* build/archives/
+          sudo unshare -n -- sudo -u "$(id -un)" cmake -S tests/linux -B build/clang -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DSEEDLESS_THIRD_PARTY_DIR="$PWD/build/archives"
+          cmake --build build/clang > build/clang.log 2>&1 || { tail -100 build/clang.log; exit 1; }
+      - name: Run the tests with the Clang build
+        run: sh tests/linux/run.sh build/clang app/app/src/main/assets out/clang
+      - name: GCC and Clang draw the same frames
+        run: |
+          for name in single threads hires; do
+            gcc=$(sed -n 's/^frames: //p' out/gcc/$name.log)
+            clang=$(sed -n 's/^frames: //p' out/clang/$name.log)
+            echo "$name: $gcc $clang"
+            test -n "$gcc"
+            test "$gcc" = "$clang"
+          done
+      - name: Keep the pictures and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          path: |
+            out/*/*.png
+            out/*/*.log
+            build/gcc.log
+            build/clang.log
+            build/gcc/smoke.nds
+
+  address-sanitizer:
+    if: github.repository_owner == 'KristopherTadlock'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+          sparse-checkout: app/src/main/assets
+      - name: Install the compiler and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake \
+            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi
+      - name: Build with AddressSanitizer
+        run: |
+          cmake -S tests/linux -B build -G Ninja -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_C_FLAGS=-fsanitize=address -DCMAKE_CXX_FLAGS=-fsanitize=address
+          cmake --build build > build.log 2>&1 || { tail -100 build.log; exit 1; }
+      - name: Run the tests
+        env:
+          # Leaks: the core keeps its memory until the process ends.
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=0
+        run: sh tests/linux/run.sh build app/app/src/main/assets out
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: address-sanitizer
+          path: |
+            out/*.log
+            build.log
+
+  # The Android build takes the same sources. It is built here with the app's
+  # own CMake project before and after the change.
+  android:
+    if: github.repository_owner == 'KristopherTadlock'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          path: core
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Fetch rcheevos
+        run: git -C app submodule update --init --depth 1 app/src/main/cpp/rcheevos
+      - name: Build the core for Android before and after the change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/refactor/shared-architecture' }}
+        run: |
+          test -d "$ANDROID_NDK_LATEST_HOME"
+          cat "$ANDROID_NDK_LATEST_HOME/source.properties"
+          git -C core worktree add --detach "$PWD/base" "$BASE"
+          git -C base submodule update --init
+          for tree in base core; do
+            cmake -S app/app/src/main/cpp -B "build/$tree" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DCMAKE_CXX_FLAGS=-std=c++17 -DSEEDLESS_CORE_DIR="$PWD/$tree" > "build-$tree.log" 2>&1 ||
+              { cat "build-$tree.log"; exit 1; }
+            cmake --build "build/$tree" >> "build-$tree.log" 2>&1 || { tail -100 "build-$tree.log"; exit 1; }
+          done
+        shell: bash
+      - name: The library imports the same symbols
+        run: |
+          nm="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          for tree in base core; do
+            "$nm" -D --undefined-only "build/$tree/librecon_fn.so" | awk '{print $NF}' | sort > "$tree.imports"
+            "$nm" -D --defined-only "build/$tree/librecon_fn.so" | awk '{print $NF}' | sort > "$tree.exports"
+            wc -l "$tree.imports" "$tree.exports"
+          done
+          echo "Exports, before and after:"
+          diff base.exports core.exports || true
+          echo "Imports, before and after:"
+          diff base.imports core.imports

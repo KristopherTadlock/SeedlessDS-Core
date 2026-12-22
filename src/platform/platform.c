@@ -7,6 +7,11 @@
 #include "blob_symbols.h"
 #include "seedlessds/platform.h"
 #include "core_internals.h"
+#include <stdarg.h>
+#include <stdio.h>
+#if defined(SEEDLESS_PLATFORM_LINUX)
+#include "platform/linux/linux_platform.h"
+#endif
 
 typedef int (*fn_gettimeofday)(struct timeval *, void *);
 typedef long (*fn_time)(long *);
@@ -68,6 +73,7 @@ static int default_thread_join(void *user, void *thread)
     return ((fn_join)sym_libc_pthread_join)(thread, 0);
 }
 
+#if !defined(SEEDLESS_PLATFORM_LINUX)
 static int default_mutex_init(void *mutex)
 {
     return ((fn_mutex2)sym_libc_pthread_mutex_init)(mutex, 0);
@@ -112,6 +118,7 @@ static int default_cond_broadcast(void *cond)
 {
     return ((fn_mutex1)sym_libc_pthread_cond_broadcast)(cond);
 }
+#endif
 
 static void default_sleep_us(uint64_t microseconds)
 {
@@ -120,7 +127,9 @@ static void default_sleep_us(uint64_t microseconds)
     core_usleep((uint32_t)microseconds);
 }
 
+#if !defined(SEEDLESS_PLATFORM_LINUX)
 typedef int (*fn_remove)(const char *);
+#endif
 
 static void *default_file_open(void *user, const char *path, const char *mode)
 {
@@ -140,6 +149,7 @@ static int default_file_stat(void *user, const char *path, void *out)
     return files_stat_resolved(path, out);
 }
 
+#if !defined(SEEDLESS_PLATFORM_LINUX)
 static int default_file_remove(void *user, const char *path)
 {
     (void)user;
@@ -147,6 +157,36 @@ static int default_file_remove(void *user, const char *path)
     if (!core_remove) core_remove = (fn_remove)sym_libc_remove;
     return core_remove(path);
 }
+#endif
+
+#if defined(__ANDROID__)
+static void default_log(void *user, int level, const char *message)
+{
+    (void)user;
+    static const int priority[4] = { 3, 4, 5, 6 };
+    typedef int (*fn_log)(int, const char *, const char *, ...);
+    if (level < NDS_LOG_DEBUG) level = NDS_LOG_DEBUG;
+    if (level > NDS_LOG_ERROR) level = NDS_LOG_ERROR;
+    ((fn_log)sym_libc___android_log_print)(priority[level], "reconDS", "%s", message);
+}
+#endif
+
+#if defined(SEEDLESS_PLATFORM_LINUX)
+static const nds_platform_t platform_default = {
+    NULL,
+    "linux",
+    { default_file_open, default_file_open_fd, default_file_stat, linux_file_remove, NULL },
+    { default_thread_create, default_thread_join,
+      linux_mutex_init, linux_mutex_destroy, linux_mutex_lock, linux_mutex_unlock,
+      linux_cond_init, linux_cond_destroy, linux_cond_wait, linux_cond_signal,
+      linux_cond_broadcast, default_sleep_us, NULL },
+    { default_now_us, default_now_seconds, default_wall_clock },
+    { NULL, NULL, NULL, NULL, NULL },
+    { NULL, NULL, NULL, NULL, NULL, NULL },
+    { NULL, NULL, NULL },
+    linux_log,
+};
+#else
 
 static const nds_platform_t platform_default = {
     NULL,
@@ -160,9 +200,15 @@ static const nds_platform_t platform_default = {
     { NULL, NULL, NULL, NULL, NULL },
     { NULL, NULL, NULL, NULL, NULL, NULL },
     { NULL, NULL, NULL },
+#if defined(__ANDROID__)
+    default_log,
+#else
     NULL,
+#endif
 };
+#endif
 
+static nds_platform_t platform_configured;
 static const nds_platform_t *platform_active;
 
 const nds_platform_t *nds_platform_default(void)
@@ -207,7 +253,28 @@ int platform_thread_create(void *thread, const void *attr, void *(*fn)(void *), 
     return p->threads.thread_create(p->user, thread, fn, arg);
 }
 
-void platform_set(const nds_platform_t *platform)
+void platform_configure(const nds_platform_t *platform)
 {
-    platform_active = platform;
+    if (platform == NULL)
+        return;
+    platform_configured = platform_default;
+    platform_configured.user = platform->user;
+    if (platform->name) platform_configured.name = platform->name;
+    platform_configured.files.resolve = platform->files.resolve;
+    platform_configured.audio = platform->audio;
+    if (platform->log) platform_configured.log = platform->log;
+    platform_active = &platform_configured;
+}
+
+void platform_log(int level, const char *format, ...)
+{
+    const nds_platform_t *platform = nds_platform_default();
+    if (platform->log == NULL)
+        return;
+    char message[1024];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(message, sizeof message, format, arguments);
+    va_end(arguments);
+    platform->log(platform->user, level, message);
 }

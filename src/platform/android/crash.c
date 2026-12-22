@@ -9,31 +9,6 @@
 #include "core_internals.h"
 #include "mem_access.h"
 
-#define OFF_GLOB   0x14c000UL
-
-
-
-
-
-void platform_config_record_reset(void)
-{
-
-    nds_config_t *reg = &FRONTEND->machine->config;
-
-    reg->run_limit_enabled = 0;
-    reg->run_limit_ms = 0;
-
-    uint64_t clock = FRONTEND->run_limit_us;
-
-    if (clock != 0xffffffffffffffffULL) {
-
-        uint64_t value = clock / 1000u;
-        reg->run_limit_enabled = 1;
-        reg->run_limit_ms = value;
-    }
-}
-#undef OFF_GLOB
-
 typedef int (*func_fprintf)(void *, const char *, ...);
 typedef size_t (*func_fwrite)(const void *, size_t, size_t, void *);
 typedef int (*func_fputc)(int, void *);
