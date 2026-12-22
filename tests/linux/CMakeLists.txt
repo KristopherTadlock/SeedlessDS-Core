@@ -19,10 +19,15 @@ target_include_directories(ramp_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
 add_executable(save_test save_test.c)
 target_include_directories(save_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
 
+add_executable(pacer_test pacer_test.c)
+target_include_directories(pacer_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
+
+add_executable(load_game load_game.c)
+
 add_executable(smoke smoke.c)
 target_link_libraries(smoke PRIVATE EGL)
 
-foreach(test platform_test ramp_test save_test smoke)
+foreach(test platform_test ramp_test save_test pacer_test load_game smoke)
     target_link_libraries(${test} PRIVATE recon_fn)
     target_compile_definitions(${test} PRIVATE _GNU_SOURCE)
     target_compile_options(${test} PRIVATE -Wall -Wextra)

@@ -9,6 +9,7 @@
 #define SHARED ((volatile shared_t *)SHARED_ADDRESS)
 
 #define IRQ_VBLANK 1u
+#define KEY_SELECT 4u
 
 uint32_t bios_divide(int32_t numerator, int32_t denominator);
 uint32_t bios_crc16(uint32_t start, const void *data, uint32_t bytes);
@@ -62,19 +63,27 @@ static void backup_command(uint8_t command, uint32_t address)
     backup_byte((uint8_t)address, 0);
 }
 
-static void check_backup(void)
+static void backup_write(uint32_t address, const uint8_t *data, uint32_t bytes)
 {
-    uint32_t bad = 0;
-
     backup_byte(0x06, 1);                       /* write enable */
-    backup_command(0x0A, BACKUP_ADDRESS);       /* page write */
-    for (uint32_t i = 0; i < BACKUP_BYTES; i++)
-        backup_byte(BACKUP_BYTE(i), i == BACKUP_BYTES - 1);
+    backup_command(0x0A, address);              /* page write */
+    for (uint32_t i = 0; i < bytes; i++)
+        backup_byte(data[i], i == bytes - 1);
     for (uint32_t i = 0; i < 100000; i++) {     /* wait until it is written */
         backup_byte(0x05, 0);
         if (!(backup_byte(0, 1) & 1))
             break;
     }
+}
+
+static void check_backup(void)
+{
+    uint8_t data[BACKUP_BYTES];
+    uint32_t bad = 0;
+
+    for (uint32_t i = 0; i < BACKUP_BYTES; i++)
+        data[i] = BACKUP_BYTE(i);
+    backup_write(BACKUP_ADDRESS, data, BACKUP_BYTES);
     backup_command(0x03, BACKUP_ADDRESS);
     for (uint32_t i = 0; i < BACKUP_BYTES; i++)
         bad += backup_byte(0, i == BACKUP_BYTES - 1) != BACKUP_BYTE(i);
@@ -123,7 +132,7 @@ static void start_sound(void)
 int main(void)
 {
     const uint32_t wanted = mix_arm(MIX_SEED, MIX_ROUNDS);
-    uint32_t frames = 0;
+    uint32_t frames = 0, held = 0;
 
     REG32(0x0380FFFC) = (uint32_t)(uintptr_t)interrupt;
     REG32(0x0380FFF8) = 0;
@@ -171,6 +180,17 @@ int main(void)
         wait_vblank();
         frames++;
         SHARED->frames7 = frames;
+        {
+            uint32_t keys = SHARED->keys;
+            if (keys & ~held & KEY_SELECT) {
+                const uint8_t data[4] = { (uint8_t)frames, (uint8_t)(frames >> 8), (uint8_t)(frames >> 16),
+                                          (uint8_t)(frames >> 24) };
+                backup_write(SAVED_ADDRESS, data, 4);
+                REG16(0x040001A0) = 0;
+                SHARED->saved = frames;
+            }
+            held = keys;
+        }
         /* a slow siren on the square channel */
         REG16(0x04000488) = (uint16_t)(0u - (16756991u / 3520u) + ((frames & 63u) << 4));
         if ((frames & 31u) == 0 &&

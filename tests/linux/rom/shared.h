@@ -46,6 +46,9 @@ enum {
 #define BACKUP_BYTES 16u
 #define BACKUP_BYTE(i) ((uint8_t)(0xA5u ^ ((i) * 17u)))
 
+/* Select saves the ARM7's frame number here, four bytes. */
+#define SAVED_ADDRESS 0x000200u
+
 typedef struct {
     uint32_t magic9;
     uint32_t magic7;
@@ -64,6 +67,7 @@ typedef struct {
     uint32_t dsp[4];
     uint32_t values9[CHECK9_COUNT];
     uint32_t values7[CHECK7_COUNT];
+    uint32_t saved;             /* the frame number that was saved last */
 } shared_t;
 
 #endif

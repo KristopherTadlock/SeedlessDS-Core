@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -34,6 +35,7 @@
 #define SETTLE_FRAMES 20
 #define KEY_START (1u << 10)     /* the frontend's bit */
 #define DS_START (1u << 3)       /* the console's bit */
+#define KEY_SELECT (1u << 11)
 #define FIXED_CLOCK 1000000000   /* September 2001 */
 
 #define CONFIG_FRAMESKIP_OFF (UINT64_C(1) << 5)
@@ -358,6 +360,46 @@ static void check_states(const char *path)
     free(after);
 }
 
+/* the core's (state.c); the machine is only passed on */
+int32_t state_save_slot(uint8_t *machine, uint32_t slot, void *top, void *bottom);
+uint32_t state_write_pending(void);
+extern uint8_t machine[] __asm__("nds_machine");
+
+static atomic_int slow_card;
+
+int fsync(int fd)
+{
+    if (atomic_load(&slow_card))
+        usleep(300000);
+    return (int)syscall(SYS_fsync, fd);
+}
+
+/* A second state while the card still takes the first. */
+static void check_two_states(void)
+{
+    char file[PATH_MAX];
+    struct stat info;
+
+    atomic_store(&slow_card, 1);
+    CHECK(state_save_slot(machine, 2, NULL, NULL) == 0, "the first of two states");
+    CHECK(state_save_slot(machine, 3, NULL, NULL) == 0, "the second of two states");
+    for (int turns = 0; state_write_pending(); turns++) {
+        if (turns > WAIT_SECONDS * 100)
+            die("the states are not written");
+        usleep(10000);
+    }
+    atomic_store(&slow_card, 0);
+    for (unsigned slot = 2; slot <= 3; slot++) {
+        snprintf(file, sizeof file, "%s/user/savestates/smoke_%u.dss", root_path, slot);
+        if (stat(file, &info) != 0 || info.st_size == 0)
+            CHECK(0, "no save state at %s", file);
+        else
+            state(slot, 1);
+    }
+    snprintf(file, sizeof file, "%s/user/savestates/_savestate_temp.dss", root_path);
+    CHECK(access(file, F_OK) != 0, "%s is left", file);
+}
+
 static void check_input(void)
 {
     nds_input_t input = { .keys = KEY_START };
@@ -498,6 +540,31 @@ static void check_backup(void)
     free(data);
 }
 
+static uint32_t saved_in_file(void)
+{
+    char path[PATH_MAX];
+    size_t size;
+    uint32_t value = 0;
+    snprintf(path, sizeof path, "%s/user/backup/smoke.dsv", root_path);
+    uint8_t *data = read_file(path, &size);
+    if (data != NULL && size >= SAVED_ADDRESS + sizeof value)
+        memcpy(&value, data + SAVED_ADDRESS, sizeof value);
+    free(data);
+    return value;
+}
+
+/* The game saves; the core writes the file a second later or when it ends. */
+static uint32_t save_in_game(void)
+{
+    nds_input_t input = { .keys = KEY_SELECT };
+    nds_input_set(core, &input);
+    step(8, "frames with Select");
+    uint32_t saved = shared()->saved;
+    CHECK(saved != 0, "the program did not save");
+    CHECK(saved_in_file() != saved, "the save is written at once, so this shows nothing");
+    return saved;
+}
+
 /* one game from start to end; the core wants nds_create() before each */
 static uint64_t session(const nds_platform_t *platform, unsigned number)
 {
@@ -506,6 +573,7 @@ static uint64_t session(const nds_platform_t *platform, unsigned number)
     uint8_t *data;
     size_t frames;
     uint64_t value = 0;
+    uint32_t saved = 0;
 
     core = nds_create(platform, 0, 0);
     if (core == NULL)
@@ -534,6 +602,9 @@ static uint64_t session(const nds_platform_t *platform, unsigned number)
             check_gl("SeedlessDS/shaders/None.dfx", !(config_bits & CONFIG_HIRES_3D));
             check_gl("SeedlessDS/shaders/Scale2X.dfx", 0);
         }
+        check_two_states();
+    } else {
+        saved = save_in_game();
     }
 
     nds_control_end();
@@ -541,6 +612,8 @@ static uint64_t session(const nds_platform_t *platform, unsigned number)
     pthread_join(loader, NULL);
     CHECK(atomic_load(&load_result) == 1, "nds_load_rom returned %d", atomic_load(&load_result));
     check_backup();
+    CHECK(saved == 0 || saved_in_file() == saved, "a save just before the end is lost: %u in the file, not %u",
+          saved_in_file(), saved);
     return value;
 }
 

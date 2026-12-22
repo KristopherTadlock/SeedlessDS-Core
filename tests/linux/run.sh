@@ -29,16 +29,21 @@ fi
 timeout 300 "$build/platform_test"
 timeout 300 "$build/ramp_test"
 timeout 300 "$build/save_test"
+timeout 300 "$build/pacer_test"
 
-run() {
-    name=$1
-    shift
-    root=$output/$name.root
+make_root() {
+    root=$output/$1.root
     rm -rf "$root"
     mkdir -p "$root/system"
     cp "$assets/nds_bios_arm7_replacement.bin" "$assets/nds_bios_arm9_replacement.bin" "$root/system/"
     cp "$assets/game_database.xml" "$assets/LC_default.dat" "$root/"
     cp -R "$assets/shaders" "$root/"
+}
+
+run() {
+    name=$1
+    shift
+    make_root "$name"
     echo "== smoke: $name"
     if ! debug "$build/smoke" --rom "$build/smoke.nds" --root "$root" --capture "$output/$name.bin" \
             --frames $frames "$@" > "$output/$name.log" 2>&1; then
@@ -59,6 +64,11 @@ compare() {
 }
 
 failed=0
+echo "== damaged game files"
+make_root damaged
+python3 "$here/damaged_games.py" "$build/load_game" "$build/smoke.nds" "$root" "$output/damaged.games" || failed=1
+rm -rf "$output/damaged.games"
+
 run single --gl
 run threads --threads 4 --gl
 run threaded3d --threads 4 --threaded-3d
