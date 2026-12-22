@@ -16,6 +16,9 @@ target_include_directories(platform_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
 add_executable(ramp_test ramp_test.c)
 target_include_directories(ramp_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
 
+add_executable(save_test save_test.c)
+target_include_directories(save_test PRIVATE "${SEEDLESS_CORE_DIR}/src")
+
 add_executable(smoke smoke.c)
 target_link_libraries(smoke PRIVATE EGL)
 
