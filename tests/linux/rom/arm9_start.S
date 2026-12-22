@@ -58,29 +58,25 @@ block_copy:
     pop     {r4-r11, pc}
     .size block_copy, .-block_copy
 
-@ uint32_t dsp(uint32_t a, uint32_t b): ARMv5TE arithmetic
+@ void dsp(uint32_t results[8], uint32_t a, uint32_t b): ARMv5TE arithmetic
     .global dsp
     .type dsp, %function
 dsp:
-    push    {r4-r7}
-    clz     r2, r0
-    qadd    r3, r0, r1
-    qdadd   r12, r1, r0
-    smulbt  r4, r0, r1
-    smlawb  r5, r0, r1, r4
-    smultb  r6, r1, r0
-    qsub    r7, r1, r0
-    eor     r0, r2, r3
-    eor     r0, r0, r12, ror #3
-    eor     r0, r0, r4, ror #7
-    eor     r0, r0, r5, ror #11
-    eor     r0, r0, r6, ror #17
-    eor     r0, r0, r7, ror #23
-    mrs     r1, cpsr                    @ the sticky saturation flag
-    and     r1, r1, #0x08000000
-    eor     r0, r0, r1
+    push    {r4-r9}
     msr     cpsr_f, #0
-    pop     {r4-r7}
+    clz     r3, r1
+    qadd    r4, r1, r2
+    mrs     r9, cpsr                    @ bit 27: the sum was saturated
+    qdadd   r5, r2, r1
+    smulbt  r6, r1, r2
+    smlawb  r7, r1, r2, r6
+    smultb  r8, r2, r1
+    qsub    r12, r2, r1
+    and     r9, r9, #0x08000000
+    stmia   r0!, {r3-r8}
+    stmia   r0, {r9, r12}
+    msr     cpsr_f, #0
+    pop     {r4-r9}
     bx      lr
     .size dsp, .-dsp
 

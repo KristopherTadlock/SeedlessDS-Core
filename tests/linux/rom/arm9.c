@@ -13,8 +13,6 @@
 #define DTCM 0x027E0000u
 #define ITCM 0x01000000u
 #define IRQ_VBLANK 1u
-/* dsp(0x7FFF1234, 0x12348001), worked out from the ARM manual's definitions */
-#define DSP_RESULT 0x512924BFu
 #define RGB(r, g, b) ((uint16_t)((r) | (g) << 5 | (b) << 10))
 
 uint32_t bios_divide(int32_t numerator, int32_t denominator);
@@ -22,7 +20,7 @@ uint32_t bios_square_root(uint32_t value);
 uint32_t bios_crc16(uint32_t start, const void *data, uint32_t bytes);
 void wait_vblank(void);
 void block_copy(uint32_t *to, const uint32_t *from);
-uint32_t dsp(uint32_t a, uint32_t b);
+void dsp(uint32_t *results, uint32_t a, uint32_t b);
 void code_written(void);
 
 static const uint8_t crc_text[12] __attribute__((aligned(4))) = "123456789";
@@ -86,8 +84,20 @@ static void check_processor(void)
         bad += ((volatile uint32_t *)copy_to)[i] != (0x11111111u * (i + 1) ^ i);
     result(CHECK9_BLOCK_TRANSFER, bad, bad == 0);
 
-    bad = dsp(0x7FFF1234u, 0x12348001u);
-    result(CHECK9_DSP, bad, bad == DSP_RESULT);
+    /* clz, qadd, qdadd, smulbt, smlawb, smultb, the saturation flag, qsub, by
+     * the definitions in the ARM manual; the value has a bit for each wrong one */
+    static const uint32_t wanted[8] = {
+        0x00000001, 0x7FFFFFFF, 0x7FFFFFFF, 0x014B5A90,
+        0xC14C5175, 0x014B5A90, 0x08000000, 0x92356DCD,
+    };
+    uint32_t results[8];
+    dsp(results, 0x7FFF1234u, 0x12348001u);
+    bad = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        SHARED->dsp[i] = ((volatile uint32_t *)results)[i];
+        bad |= (uint32_t)(((volatile uint32_t *)results)[i] != wanted[i]) << i;
+    }
+    result(CHECK9_DSP, bad, bad == 0);
 
     /* Code that is written, run and written again. */
     bad = 0;

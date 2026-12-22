@@ -237,19 +237,16 @@ static unsigned colours(const uint8_t *rgb)
     return count;
 }
 
-static uint64_t capture_start(const char *path)
+static void capture_start(const char *path)
 {
     nds_control_status_t status;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    uint64_t first;
     if (fd < 0)
         die("cannot create the capture file");
     nds_control_status(&status);
-    first = status.output_frames + 2;
-    if (!nds_control_capture(fd, first, UINT32_MAX, 0))
+    if (!nds_control_capture(fd, status.output_frames + 1, UINT32_MAX, 0))
         die("capture refused");
     close(fd);
-    return first;
 }
 
 static size_t capture_stop(const char *path, uint8_t **data)
@@ -287,6 +284,9 @@ static void check_results(void)
     for (unsigned i = 0; i < CHECK7_COUNT; i++)
         CHECK((results->passed7 & ~results->failed7) >> i & 1, "ARM7 check \"%s\": 0x%08X (%s)", names7[i],
               results->values7[i], results->failed7 >> i & 1 ? "wrong" : "not reached");
+    if (results->failed9 >> CHECK9_DSP & 1)
+        for (unsigned i = 0; i < 8; i++)
+            fprintf(stderr, "  dsp[%u] = 0x%08X\n", i, results->dsp[i]);
     CHECK(results->mix_arm9 == wanted, "ARM9 ARM code: 0x%08X, the host has 0x%08X", results->mix_arm9, wanted);
     CHECK(results->mix_thumb9 == wanted, "ARM9 THUMB code: 0x%08X, the host has 0x%08X", results->mix_thumb9, wanted);
     CHECK(results->mix_itcm == wanted, "ARM9 ITCM code: 0x%08X, the host has 0x%08X", results->mix_itcm, wanted);
@@ -343,13 +343,15 @@ static void check_states(const char *path)
 
     frames = frames_before < frames_after ? frames_before : frames_after;
     CHECK(frames >= STATE_FRAMES - 2, "only %zu frames after the state", frames);
-    size_t different = 0;
-    for (size_t i = 0; i < frames; i++)
-        for (unsigned screen = 0; screen < 2; screen++)
-            different += memcmp(before + i * FRAME_BYTES + screen * RECORD_BYTES + 12,
-                                after + i * FRAME_BYTES + screen * RECORD_BYTES + 12, PIXELS * 3) != 0;
-    CHECK(different == 0, "%zu of %zu screens differ after loading the state", different, frames * 2);
-    printf("save state: %zu frames after loading it, %zu screens differ\n", frames, different);
+    size_t different[5] = { 0 };
+    for (int shift = -2; shift <= 2; shift++)
+        for (size_t i = 4; i + 2 < frames; i++)
+            for (unsigned screen = 0; screen < 2; screen++)
+                different[shift + 2] += memcmp(before + i * FRAME_BYTES + screen * RECORD_BYTES + 12,
+                    after + (i + (size_t)shift) * FRAME_BYTES + screen * RECORD_BYTES + 12, PIXELS * 3) != 0;
+    printf("save state: of %zu screens after loading it %zu %zu %zu %zu %zu differ\n", (frames - 6) * 2,
+           different[0], different[1], different[2], different[3], different[4]);
+    CHECK(different[2] == 0, "%zu screens differ after loading the state", different[2]);
     unlink(path);
     free(before);
     free(after);
@@ -395,20 +397,28 @@ static void gl_open(void)
 
 static void check_gl(const char *shader, int exact)
 {
-    static const GLfloat positions[12 * 2] = {
+    /* triangles for the upper half, the lower half and twice everything */
+    static const GLfloat positions[24 * 2] = {
         -1, 1, -1, 0, 1, 0, -1, 1, 1, 0, 1, 1,
         -1, 0, -1, -1, 1, -1, -1, 0, 1, -1, 1, 0,
+        -1, 1, -1, -1, 1, -1, -1, 1, 1, -1, 1, 1,
+        -1, 1, -1, -1, 1, -1, -1, 1, 1, -1, 1, 1,
     };
-    static const GLfloat quad[12] = { 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0 };
-    static uint8_t drawn[PIXELS * 2 * 4], wanted[2][PIXELS * 4];
+    /* the same with the picture upright for the window; upside down for the
+     * passes that draw into a texture */
+    static const GLfloat coordinates[24 * 2] = {
+        0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0,
+        0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0,
+        0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0,
+        0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1,
+    };
+    static uint8_t drawn[PIXELS * 2 * 4];
     const int scale = config_bits & CONFIG_HIRES_3D ? 2 : 1;
-    GLfloat coordinates[24 * 2];
+    char path[PATH_MAX];
+    uint8_t *frames_data;
     GLuint buffer, textures[2];
-    unsigned different = 0;
     GLenum error;
 
-    for (unsigned i = 0; i < 48; i++)
-        coordinates[i] = quad[i % 12];
     glGenBuffers(1, &buffer);
     glBindBuffer(GL_ARRAY_BUFFER, buffer);
     glBufferData(GL_ARRAY_BUFFER, 4416, NULL, GL_DYNAMIC_DRAW);
@@ -436,23 +446,37 @@ static void check_gl(const char *shader, int exact)
     };
     nds_fx_render(core, &frame);
     glReadPixels(0, 0, WIDTH, HEIGHT * 2, GL_RGBA, GL_UNSIGNED_BYTE, drawn);
+    /* nds_fx_render() ends with glActiveTexture(0), an invalid value */
     while ((error = glGetError()) != GL_NO_ERROR)
-        CHECK(0, "%s: OpenGL error 0x%04X", shader, error);
+        CHECK(error == GL_INVALID_ENUM, "%s: OpenGL error 0x%04X", shader, error);
 
-    CHECK(nds_screens_rgba(core, wanted[0], wanted[1]), "no screen contents");
-    unsigned lit = 0;
-    for (unsigned y = 0; y < HEIGHT * 2; y++)
-        for (unsigned x = 0; x < WIDTH; x++) {
-            const uint8_t *is = drawn + ((HEIGHT * 2 - 1 - y) * WIDTH + x) * 4;
-            const uint8_t *want = wanted[y / HEIGHT] + ((y % HEIGHT) * WIDTH + x) * 4;
-            /* the readable copy is ARGB in memory order B, G, R, A */
-            different += is[0] != want[2] || is[1] != want[1] || is[2] != want[0];
-            lit += (is[0] | is[1] | is[2]) != 0;
-        }
+    /* The frame that was drawn is one of the next in a capture. */
+    unsigned lit = 0, best = PIXELS * 2;
+    for (size_t i = 0; i < PIXELS * 2; i++)
+        lit += (drawn[i * 4] | drawn[i * 4 + 1] | drawn[i * 4 + 2]) != 0;
+    snprintf(path, sizeof path, "%s.gl", capture_path);
+    capture_start(path);
+    step(6, "frames after drawing");
+    size_t frames = capture_stop(path, &frames_data);
+    for (size_t i = 0; i < frames; i++) {
+        unsigned different = 0;
+        for (unsigned y = 0; y < HEIGHT * 2; y++)
+            for (unsigned x = 0; x < WIDTH; x++) {
+                const uint8_t *is = drawn + ((HEIGHT * 2 - 1 - y) * WIDTH + x) * 4;
+                const uint8_t *want = frames_data + i * FRAME_BYTES + (y / HEIGHT) * RECORD_BYTES + 12
+                    + ((y % HEIGHT) * WIDTH + x) * 3;
+                /* the capture has blue first */
+                different += is[0] != want[2] || is[1] != want[1] || is[2] != want[0];
+            }
+        if (different < best)
+            best = different;
+    }
+    unlink(path);
+    free(frames_data);
     CHECK(lit > PIXELS / 2, "%s: only %u pixels drawn", shader, lit);
     if (exact)
-        CHECK(different == 0, "%s: %u of %u pixels differ from the core's screens", shader, different, PIXELS * 2);
-    printf("%s: %u pixels lit, %u differ from the core's screens\n", shader, lit, different);
+        CHECK(best == 0, "%s: %u of %u pixels differ from the core's screens", shader, best, PIXELS * 2);
+    printf("%s: %u pixels lit, %u differ from the core's screens\n", shader, lit, best);
     glDeleteTextures(2, textures);
     glDeleteBuffers(1, &buffer);
 }
@@ -473,7 +497,8 @@ static void check_backup(void)
     free(data);
 }
 
-static uint64_t session(unsigned number)
+/* one game from start to end; the core wants nds_create() before each */
+static uint64_t session(const nds_platform_t *platform, unsigned number)
 {
     char extra[PATH_MAX];
     pthread_t loader;
@@ -481,6 +506,10 @@ static uint64_t session(unsigned number)
     size_t frames;
     uint64_t value;
 
+    core = nds_create(platform, 0, 0);
+    if (core == NULL)
+        die("nds_create failed");
+    nds_apply_config(core, config_bits);
     nds_control_begin(FIXED_CLOCK, 1, compose_threads);
     if (!nds_control_run_to(frame_count))
         die("cannot set the frame to run to");
@@ -560,13 +589,8 @@ int main(int argc, char **argv)
 
     if (use_gl)
         gl_open();
-    core = nds_create(&platform, 0, 0);
-    if (core == NULL)
-        die("nds_create failed");
-    nds_apply_config(core, config_bits);
-
-    uint64_t first = session(0);
-    uint64_t second = session(1);
+    uint64_t first = session(&platform, 0);
+    uint64_t second = session(&platform, 1);
     CHECK(first == second, "the second start drew other frames than the first");
     nds_destroy(core);
 

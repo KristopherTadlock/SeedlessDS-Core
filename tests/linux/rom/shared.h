@@ -61,6 +61,7 @@ typedef struct {
     uint32_t mix_itcm;
     uint32_t mix_arm7;
     uint32_t mix_thumb7;
+    uint32_t dsp[8];
     uint32_t values9[CHECK9_COUNT];
     uint32_t values7[CHECK7_COUNT];
 } shared_t;
