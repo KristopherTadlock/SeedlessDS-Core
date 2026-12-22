@@ -6,6 +6,9 @@
 #include "spi.h"
 #include "seedlessds/platform.h"
 #include "core_internals.h"
+#if defined(SEEDLESS_PLATFORM_LINUX)
+#include "platform/linux/linux_platform.h"
+#endif
 
 static int is_64kbit_eeprom(const spi_memory_t *m) {
     return m->type == 2 && m->mask == 0x1fffu;
@@ -227,6 +230,25 @@ static int    (*core_fflush)(void *);
 static int    (*core_fileno)(void *);
 static int    (*core_ftruncate)(int, long);
 
+static int write_at(void *f, long offset, const void *data, size_t size) {
+    return core_fseek(f, offset, 0) == 0 && core_fwrite(data, size, 1, f) == 1;
+}
+
+/* What was not written stays marked and is tried again: a full card may get
+ * room, and the file must not end up with holes in it. */
+static long save_result(spi_memory_t *m, int written) {
+    if (written) {
+        if (m->save_failed) platform_log(NDS_LOG_INFO, "The save %s is written now", m->path);
+        m->save_failed = 0;
+        return 0;
+    }
+    if (!m->save_failed) platform_log(NDS_LOG_ERROR, "Cannot write the save %s", m->path);
+    m->save_failed = 1;
+    m->save_countdown = SAVE_RETRY_FRAMES;
+    return -1;
+}
+
+/* Returns 0 when the save is written, -1 when it could not be. */
 long spi_memory_save_file(spi_memory_t *m) {
     if (!core_fwrite) {
         core_fwrite    = (size_t (*)(const void *, size_t, size_t, void *))sym_libc_fwrite;
@@ -240,39 +262,37 @@ long spi_memory_save_file(spi_memory_t *m) {
     if (m->write_whole_file != 0) {
         void *(*open_fn)(const char *, const char *) = platform_file_open;
         void *f = open_fn(m->path, "wb");
-        if (f == 0) return 0;
+        if (f == 0) return save_result(m, 0);
         uint32_t n = m->mask;
-        core_fwrite(m->data, (size_t)(n + 1), 1, f);
-        return core_fclose(f);
+        int written = core_fwrite(m->data, (size_t)(n + 1), 1, f) == 1;
+        return save_result(m, core_fclose(f) == 0 && written);
     }
 
     void *f = m->file;
-    if (f == 0) return 0;
+    if (f == 0) return -1; /* spi_memory_mount() has said so */
+    int written = 1;
 
     uint32_t size = m->mask;
     uint32_t regions = (size + SPI_MEMORY_SECTOR_BYTES) >> SPI_MEMORY_SECTOR_SHIFT;
 
     if (m->truncate_size != 0) {
-        core_ftruncate(core_fileno(f), m->truncate_size);
-        m->truncate_size = 0;
+        if (core_ftruncate(core_fileno(f), m->truncate_size) == 0)
+            m->truncate_size = 0;
     }
 
-    for (uint64_t i = 0, base = 0; i < regions; i++, base += 0x4000) {
+    for (uint64_t i = 0, base = 0; written && i < regions; i++, base += 0x4000) {
         uint32_t w = m->dirty_sectors[i];
         if (w == 0) continue;
         uint64_t off = base;
-        while (w) {
-            if (w & 1) {
-                core_fseek(f, (long)off, 0);
-                core_fwrite(m->data + off, 512, 1, f);
-            }
+        while (w && written) {
+            if (w & 1)
+                written = write_at(f, (long)off, m->data + off, 512);
             w >>= 1;
             off += 0x200;
         }
-        m->dirty_sectors[i] = 0;
     }
 
-    if (m->footer_written == 0 && m->has_footer != 0) {
+    if (written && m->footer_written == 0 && m->has_footer != 0) {
         unsigned char hdr[122];
         static const unsigned char footer_head[80] = {
             0x7c, 0x3c, 0x2d, 0x2d, 0x53, 0x6e, 0x69, 0x70, 0x20, 0x61, 0x62, 0x6f, 0x76, 0x65, 0x20, 0x68,
@@ -300,11 +320,19 @@ long spi_memory_save_file(spi_memory_t *m) {
         hdr[102] = hdr[103] = hdr[104] = hdr[105] = 0;
         for (int i = 0; i < 16; i++) hdr[106 + i] = k2[i];
 
-        core_fseek(f, (long)v, 0);
-        core_fwrite(hdr, 122, 1, f);
-        m->footer_written = 1;
+        written = write_at(f, (long)v, hdr, 122);
     }
-    return core_fflush(f);
+    /* A full card shows only here, for all of the writes. */
+    written = core_fflush(f) == 0 && written;
+    if (written) {
+        for (uint32_t i = 0; i < regions; i++)
+            m->dirty_sectors[i] = 0;
+        m->footer_written = 1;
+#if defined(SEEDLESS_PLATFORM_LINUX)
+        linux_file_sync_later(core_fileno(f));
+#endif
+    }
+    return save_result(m, written);
 }
 
 long spi_memory_save_tick(spi_memory_t *m) {
@@ -344,6 +372,7 @@ long spi_memory_mount(spi_memory_t *m, uint32_t type, unsigned char *buf,
     m->write_whole_file = (unsigned char)fa;
     m->has_footer = (unsigned char)fb;
     m->truncate_size = 0;
+    m->save_failed = 0;
 
     int put = 1, class = 0;
     if (type == 2)      class = (size > 0x10000) ? 3 : (size < 0x201 ? 1 : 2);
@@ -418,6 +447,8 @@ long spi_memory_mount(spi_memory_t *m, uint32_t type, unsigned char *buf,
             nf = open_fn(copy, "rb+");
         }
     }
+    if (nf == 0)
+        platform_log(NDS_LOG_ERROR, "Cannot open the save %s to write to it", m->path);
     m->file = nf;
     m->status = 0;
     return (long)(intptr_t)nf;

@@ -14,6 +14,8 @@ int linux_cond_signal(void *cond);
 int linux_cond_broadcast(void *cond);
 
 int linux_file_remove(void *user, const char *path);
+/* Puts what was written to the file on the card, without waiting for it. */
+void linux_file_sync_later(int fd);
 int linux_shared_memory_create(const char *name, uint32_t size);
 void linux_log(void *user, int level, const char *message);
 

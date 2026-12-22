@@ -2133,8 +2133,7 @@ static int state_write_close(void *file) {
 #if defined(SEEDLESS_PLATFORM_LINUX)
     /* The state replaces the older one below. Its data has to be on the card
      * first, or a power cut leaves neither. */
-    written = fflush((FILE *)file) == 0;
-    if (written) fsync(fileno((FILE *)file));
+    written = fflush((FILE *)file) == 0 && fsync(fileno((FILE *)file)) == 0;
 #endif
     return ((fn_fclose)sym_libc_fclose)(file) == 0 && written;
 }
@@ -2444,6 +2443,11 @@ int32_t state_save_file(uint8_t *machine, const char *path,
         create_thread = (fn_pthread_create)platform_thread_create;
     }
 
+    /* The state before this one is written under the same temporary name, so
+     * its file has to be done with. */
+    while (state_write_work.pending != 0)
+        sleep(1);
+
     uint8_t *block = (uint8_t *)reserve(0x680000);
     char tmp[0x480];
     str_vsprintf_caller_limit_4(tmp, sizeof tmp,
@@ -2514,9 +2518,6 @@ int32_t state_save_file(uint8_t *machine, const char *path,
     state_write_machine_blocks(machine, stream, STATE_STREAM_VERSION);
 
     uint8_t *work = (uint8_t *)&state_write_work;
-    while (rd32(work + 0x83c) != 0)
-        sleep(1);
-
     copy_bytes(work + 0x808, stream, 32);
     wr_ptr(work + 0x828, SS(stream)->cursor);
     wr_ptr(work + 0x830, block);

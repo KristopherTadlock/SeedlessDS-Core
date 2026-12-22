@@ -389,18 +389,12 @@ void *nds_clear_state_blocks(unsigned char *obj) {
     A->itcm_variant_count = 0;
     return core_memset(A->main_ram_written_words, 0, sizeof A->main_ram_written_words);
 }
-static int    (*core_fseek)(void *, long, int);
-static size_t (*core_fwrite)(const void *, size_t, size_t, void *);
-static int    (*core_fflush)(void *);
 static int    (*core_fclose)(void *);
 static void   (*core_free)(void *);
 static int    (*core_close)(int);
 
 int nds_close_files(cart_t *cart) {
-    if (!core_fseek) {
-        core_fseek  = (int (*)(void *, long, int))            sym_libc_fseek;
-        core_fwrite = (size_t (*)(const void *, size_t, size_t, void *)) sym_libc_fwrite;
-        core_fflush = (int (*)(void *))                        sym_libc_fflush;
+    if (!core_fclose) {
         core_fclose = (int (*)(void *))                        sym_libc_fclose;
         core_free   = (void (*)(void *))                       sym_libc_free;
         core_close  = (int (*)(int))                           sym_libc_close;
@@ -410,18 +404,8 @@ int nds_close_files(cart_t *cart) {
         spi_memory_save_file(&cart->backup);
     }
 
-    if (cart->slot2.save_countdown != 0) {
-        if (cart->slot2.loaded != 0) {
-            if (cart->slot2.save != 0) {
-                void *stream = cart->slot2.file;
-                if (stream != 0) {
-                    core_fseek(stream, 0, 0);
-                    core_fwrite(cart->slot2.save, (size_t)cart->slot2.save_size, 1, stream);
-                    core_fflush(stream);
-                }
-            }
-        }
-    }
+    if (cart->slot2.save_countdown != 0)
+        cart_slot2_backup_save(&cart->slot2);
 
     if (cart->backup_data != 0) {
         core_free(cart->backup_data);

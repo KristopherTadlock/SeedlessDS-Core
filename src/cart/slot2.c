@@ -10,6 +10,9 @@
 #include "seedlessds/platform.h"
 #include "core_internals.h"
 #include "mem_access.h"
+#if defined(SEEDLESS_PLATFORM_LINUX)
+#include "platform/linux/linux_platform.h"
+#endif
 
 static void *const slot2_serial_read_idle[3] = {
     (void *)io_slot2_serial_read8_idle, (void *)io_slot2_serial_read16_idle,
@@ -454,6 +457,37 @@ void cart_slot2_backup_write_byte(slot2_t *sub, uint32_t dir, uint32_t value)
 static int    (*core_fseek_11)(void *, long, int);
 static size_t (*core_fwrite_11)(const void *, size_t, size_t, void *);
 static int    (*core_fflush_11)(void *);
+static int    (*core_fileno_11)(void *);
+
+/* Writes the save of the game in slot 2. One that cannot be written is tried
+ * again. */
+long cart_slot2_backup_save(slot2_t *obj) {
+    void *file = obj->file;
+    static int failed;
+
+    if (obj->loaded == 0 || obj->save == 0 || file == 0)
+        return 0;
+    if (!core_fseek_11) {
+        core_fseek_11  = (int (*)(void *, long, int))sym_libc_fseek;
+        core_fwrite_11 = (size_t (*)(const void *, size_t, size_t, void *))sym_libc_fwrite;
+        core_fflush_11 = (int (*)(void *))sym_libc_fflush;
+        core_fileno_11 = (int (*)(void *))sym_libc_fileno;
+    }
+    int written = core_fseek_11(file, 0, 0) == 0
+        && core_fwrite_11(obj->save, (size_t)obj->save_size, 1, file) == 1;
+    written = core_fflush_11(file) == 0 && written;
+    if (!written) {
+        if (!failed) platform_log(NDS_LOG_ERROR, "Cannot write the save of the game in slot 2");
+        failed = 1;
+        obj->save_countdown = SAVE_RETRY_FRAMES;
+        return -1;
+    }
+    failed = 0;
+#if defined(SEEDLESS_PLATFORM_LINUX)
+    linux_file_sync_later(core_fileno_11(file));
+#endif
+    return 0;
+}
 
 long cart_slot2_backup_autosave_tick(slot2_t *obj) {
     uint32_t left = obj->save_countdown;
@@ -465,24 +499,7 @@ long cart_slot2_backup_autosave_tick(slot2_t *obj) {
     if (left != 0)
         return (long)(intptr_t)obj;
 
-    if (obj->loaded == 0)
-        return (long)(intptr_t)obj;
-    void *data = obj->save;
-    if (data == 0)
-        return (long)(intptr_t)obj;
-    void *file = obj->file;
-    if (file == 0)
-        return (long)(intptr_t)obj;
-
-    if (!core_fseek_11) {
-        core_fseek_11  = (int (*)(void *, long, int))sym_libc_fseek;
-        core_fwrite_11 = (size_t (*)(const void *, size_t, size_t, void *))sym_libc_fwrite;
-        core_fflush_11 = (int (*)(void *))sym_libc_fflush;
-    }
-    core_fseek_11(file, 0, 0);
-    uint32_t size = obj->save_size;
-    core_fwrite_11(obj->save, (size_t)size, 1, file);
-    return core_fflush_11(file);
+    return cart_slot2_backup_save(obj);
 }
 
 #define P_BASE     0x59a0

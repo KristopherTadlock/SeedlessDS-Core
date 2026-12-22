@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -108,6 +109,46 @@ void *files_jni_call_static_method_build_result(const char *arg0, const char *ar
     return file;
 }
 
+/* A folder can be on another card than the other one, and a file cannot be
+ * renamed from one to the other. `to` is the old file or the whole new one. */
+static int move_by_copy(const char *from, const char *to)
+{
+    char temporary[HOST_PATH_BYTES + 8];
+    char block[65536];
+    ssize_t got = -1;
+    int result = -1;
+
+    snprintf(temporary, sizeof temporary, "%s.new", to);
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return -1;
+    int out = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out >= 0) {
+        while ((got = read(in, block, sizeof block)) > 0) {
+            for (ssize_t done = 0, wrote; done < got; done += wrote) {
+                wrote = write(out, block + done, (size_t)(got - done));
+                if (wrote <= 0)
+                    goto copied;
+            }
+        }
+copied:
+        if (got == 0 && fsync(out) == 0)
+            result = 0;
+        if (close(out) != 0)
+            result = -1;
+        if (result == 0)
+            result = rename(temporary, to);
+        int error = errno;
+        if (result == 0)
+            unlink(from);
+        else
+            unlink(temporary);
+        errno = error;
+    }
+    close(in);
+    return result;
+}
+
 uint32_t files_jni_env_invoke_and_release(const char *arg0, const char *arg1)
 {
     char from[HOST_PATH_BYTES];
@@ -115,10 +156,35 @@ uint32_t files_jni_env_invoke_and_release(const char *arg0, const char *arg1)
     if (host_path(arg0, from, sizeof from) != 0 || host_path(arg1, to, sizeof to) != 0)
         return 1;
     create_parents(to);
-    if (rename(from, to) == 0)
+    if (rename(from, to) == 0 || (errno == EXDEV && move_by_copy(from, to) == 0))
         return 0;
     platform_log(NDS_LOG_ERROR, "Cannot rename %s to %s: %s", from, to, strerror(errno));
     return 1;
+}
+
+static void *sync_main(void *argument)
+{
+    int fd = (int)(intptr_t)argument;
+    if (fsync(fd) != 0)
+        platform_log(NDS_LOG_ERROR, "The save is not on the card: %s", strerror(errno));
+    close(fd);
+    return NULL;
+}
+
+void linux_file_sync_later(int fd)
+{
+    pthread_attr_t attributes;
+    pthread_t thread;
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+
+    if (copy < 0)
+        return;
+    pthread_attr_init(&attributes);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    /* A card can take a second for this, which would be seen in the game. */
+    if (pthread_create(&thread, &attributes, sync_main, (void *)(intptr_t)copy) != 0)
+        sync_main((void *)(intptr_t)copy);
+    pthread_attr_destroy(&attributes);
 }
 
 uint32_t files_jni_env_invoke_alternate(void *arg)

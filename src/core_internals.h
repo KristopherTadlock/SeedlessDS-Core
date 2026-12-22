@@ -62,6 +62,7 @@ void cart_key1_apply_keycode(cart_t *obj);
 uint32_t cart_key1_decrypt_secure_area(cart_t *ctx, unsigned char *area, uint64_t x2_unused, const void *table);
 uint32_t cart_key1_encrypt_secure_area(cart_t *ctx, unsigned char *area, uint64_t x2_unused, const void *table);
 long cart_slot2_backup_autosave_tick(slot2_t *obj);
+long cart_slot2_backup_save(slot2_t *obj);
 uint32_t cart_slot2_backup_read_byte(const slot2_t *sub, uint32_t dir);
 void cart_slot2_backup_write_byte(slot2_t *sub, uint32_t dir, uint32_t value);
 int32_t cart_slot2_load_gba(cart_t *cart, const char *name);
