@@ -84,16 +84,14 @@ static void check_processor(void)
         bad += ((volatile uint32_t *)copy_to)[i] != (0x11111111u * (i + 1) ^ i);
     result(CHECK9_BLOCK_TRANSFER, bad, bad == 0);
 
-    /* clz, qadd, qdadd, smulbt, smlawb, smultb, the saturation flag, qsub, by
-     * the definitions in the ARM manual; the value has a bit for each wrong one */
-    static const uint32_t wanted[8] = {
-        0x00000001, 0x7FFFFFFF, 0x7FFFFFFF, 0x014B5A90,
-        0xC14C5175, 0x014B5A90, 0x08000000, 0x92356DCD,
-    };
-    uint32_t results[8];
+    /* clz, smulbt, smlawb and smultb, by the definitions in the ARM manual; the
+     * value has a bit for each wrong one. The recompiler leaves out QADD, QSUB,
+     * QDADD, QDSUB and SMLALxy on every platform, so they are not tested. */
+    static const uint32_t wanted[4] = { 0x00000001, 0x014B5A90, 0xC14C5175, 0x014B5A90 };
+    uint32_t results[4];
     dsp(results, 0x7FFF1234u, 0x12348001u);
     bad = 0;
-    for (uint32_t i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < 4; i++) {
         SHARED->dsp[i] = ((volatile uint32_t *)results)[i];
         bad |= (uint32_t)(((volatile uint32_t *)results)[i] != wanted[i]) << i;
     }

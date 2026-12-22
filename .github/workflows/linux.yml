@@ -95,6 +95,7 @@ jobs:
           path: |
             out/*/*.png
             out/*/*.log
+            out/*/*.txt
             build/gcc.log
             build/clang.log
             build/gcc/smoke.nds
@@ -135,6 +136,7 @@ jobs:
           name: address-sanitizer
           path: |
             out/*.log
+            out/*.txt
             build.log
 
   # The Android build takes the same sources. It is built here with the app's

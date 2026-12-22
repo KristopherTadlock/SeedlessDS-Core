@@ -2,6 +2,8 @@
 """Writes frames of an nds_control_capture() file as one PNG, screens stacked.
 
   frames_to_png.py capture.bin output.png FRAME [FRAME ...]
+
+FRAME counts from the first frame in the file.
 """
 import struct
 import sys
@@ -19,17 +21,14 @@ def chunk(kind, data):
 def main():
     with open(sys.argv[1], "rb") as file:
         capture = file.read()
-    screens = {}
-    for offset in range(0, len(capture) - RECORD + 1, RECORD):
-        frame, screen, _ = struct.unpack_from("<3I", capture, offset)
-        screens[frame, screen] = capture[offset + 12:offset + RECORD]
     frames = [int(value) for value in sys.argv[3:]]
     rows = bytearray()
     for screen in (0, 1):
         for y in range(HEIGHT):
             rows.append(0)
             for frame in frames:
-                rows += screens[frame, screen][y * ROW:(y + 1) * ROW]
+                start = (frame * 2 + screen) * RECORD + 12 + y * ROW
+                rows += capture[start:start + ROW]
     header = struct.pack(">2I5B", WIDTH * len(frames), HEIGHT * 2, 8, 2, 0, 0, 0)
     with open(sys.argv[2], "wb") as file:
         file.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
