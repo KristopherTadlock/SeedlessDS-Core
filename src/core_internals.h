@@ -548,7 +548,7 @@ void spu_recording_start(spu_t *spu);
 void spu_recording_stop(spu_t *spu);
 void spu_slot_activate(spu_t *spu, uint32_t slot, uint32_t state);
 uint64_t util_bsearch_key_by_id(const game_database_t *ctx, uint32_t key);
-uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t len);
+uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t have, uint32_t len);
 int32_t str_compare_u32_unsigned(const void *a, const void *b);
 int str_qsort_compare_u32_at_28(const void *a, const void *b);
 int str_qsort_compare_u32_at_36(const void *a, const void *b);

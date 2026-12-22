@@ -17,6 +17,8 @@ struct io_mirror;
 #define NDS_ROM_SECURE_AREA_OFFSET 0x4000u
 #define NDS_ROM_ARM7_MIN_OFFSET 0x8000u
 #define NDS_ROM_LOAD_LIMIT 0x003bfe00u
+/* Bytes of 0xff behind an unpacked game, the longest block that can be read. */
+#define ROM_ROOM 0x4000u
 typedef struct cart_regs {
     uint16_t auxspicnt;
     uint16_t auxspidata;

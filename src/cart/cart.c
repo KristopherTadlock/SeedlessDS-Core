@@ -362,7 +362,7 @@ extern void    *cart_header_logo_copy_20(unsigned char *dest, const unsigned cha
 extern int32_t  cart_slot2_load_gba(cart_t *p, const char *name_str);
 extern int      str_vsnprintf_limited_swapped_args(char *dest, size_t slen, size_t maxlen,
                                    const char *format, ...);
-extern uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t len);
+extern uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t have, uint32_t len);
 #define C_TABLE    0x484
 #define S_SAV      0x10ede4
 #define S_DSV      0x10edf7
@@ -416,7 +416,7 @@ uint64_t cart_boot_from_header(cart_t *ctx) {
     if (code == 0x23232323u) cart_homebrew_setup_argv(ctx);
     else ctx->argv_fd = -1;
     ctx->write_words_remaining = 0;
-    uint32_t crc = util_crc32_buffer_padded(h, HEADER);
+    uint32_t crc = util_crc32_buffer_padded(h, HEADER, HEADER);
 
     if (marks->boot_from_firmware != 0) {
 
@@ -474,7 +474,7 @@ uint64_t cart_boot_from_header(cart_t *ctx) {
     if (ctx->use_user_database != 0) ent = (game_database_entry_t *)db_find_cartridge_entry(&ctx->database[1], code, title);
     if (ent == 0)     ent = (game_database_entry_t *)db_find_cartridge_entry(&ctx->database[0], code, title);
     if (ent == 0) {
-        uint32_t k = util_crc32_buffer_padded(rom, cfg->size);
+        uint32_t k = util_crc32_buffer_padded(rom, cfg->secure_limit, cfg->size);
         ent = (game_database_entry_t *)util_bsearch_key_by_id(&ctx->database[0], k);
         if (ent == 0) {
             void *b = ((fn_malloc)sym_libc_malloc)(0x80000);
@@ -559,6 +559,10 @@ follows:
 
     if (size > 0x2000000u) { r = 0; goto end; }
     if (bus_regions_alloc(pram) == -1) { r = 0; goto end; }
+    if (size > cfg->secure_limit) {
+        memset((uint8_t *)((nds_t *)mod)->bus.slot2_rom + cfg->secure_limit, 0xff, size - cfg->secure_limit);
+        size = cfg->secure_limit;
+    }
     memcpy(((nds_t *)mod)->bus.slot2_rom, rom, size);
     r = 2;
     goto end;
@@ -845,7 +849,11 @@ void cart_command_execute(cart_t *ctx, uint32_t arg) {
             if (w >= 0x8000u) r = w;
             ctx->read_address = r;
             ctx->transfer_mode = 2;
-            if (r >= ctx->rom->secure_limit) {
+            /* A block over the end is whole with the rest of the last page, or
+             * the room behind an unpacked game. */
+            uint64_t end = ctx->rom->secure_limit;
+            end = ctx->rom->mapped ? (end + 0xfffu) & ~UINT64_C(0xfff) : end + ROM_ROOM;
+            if (r >= ctx->rom->secure_limit || r + (uint64_t)block * 4 > end) {
                 ctx->transfer_mode = 3;
                 ctx->data_word = 0xff;
             }

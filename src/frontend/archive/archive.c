@@ -177,12 +177,17 @@ void *archive_open_rom(const char *path, const char *cache,
     *(uint32_t *)(b + 20) = len;
 
     if (cache == 0) {
-        if (clip == 0) return b;
         uint32_t fits = *(uint32_t *)((unsigned char *)data_p + 128);
+        if (clip == 0 || fits - 1 >= len) fits = len;
+        if (fits < len) {
+            void *less = ((void *(*)(void *, unsigned long))sym_libc_realloc)(
+                                data_p, (unsigned long)fits + ROM_ROOM);
+            if (less != 0) data_p = less;
+        }
+        /* the extractors have left this room */
+        __builtin_memset((unsigned char *)data_p + fits, 0xff, ROM_ROOM);
+        *(void **)(b + 8) = data_p;
         *(uint32_t *)(b + 20) = fits;
-        if ((fits - 1) >= len) { *(uint32_t *)(b + 20) = len; return b; }
-        *(void **)(b + 8) = ((void *(*)(void *, unsigned long))sym_libc_realloc)(
-                                data_p, fits);
         return b;
     }
 
@@ -851,7 +856,7 @@ next:
         }
     } else {
         uint32_t size = rd32(output_size);
-        memory = ((malloc_t)sym_libc_malloc)(size);
+        memory = ((malloc_t)sym_libc_malloc)((size_t)size + ROM_ROOM);
         out_stream->Write = archive_7z_window_sink_write;
         wr_ptr(output + 8, memory);
         wr64(output + 16, 0);
@@ -2020,7 +2025,7 @@ void *archive_zip_extract_entry(const char *path, const char *name,
         if (stream == NULL) {
             if (!core_malloc)
                 core_malloc = (fn_malloc_18)sym_libc_malloc;
-            result = core_malloc((uint64_t)uncompressed_size);
+            result = core_malloc((uint64_t)uncompressed_size + ROM_ROOM);
             if (result == NULL)
                 goto error_no_buffer;
 
@@ -2090,7 +2095,7 @@ void *archive_zip_extract_entry(const char *path, const char *name,
             buffer_output = core_malloc(0x20000);
             inflated_dest = buffer_output;
         } else {
-            inflated_dest = core_malloc((uint64_t)uncompressed_size);
+            inflated_dest = core_malloc((uint64_t)uncompressed_size + ROM_ROOM);
         }
         if (inflated_dest == NULL)
             goto cleanup;
@@ -2452,7 +2457,7 @@ void *archive_rar_extract_by_extension(const char *path, const char *extension,
             goto done;
         result = (void *)(uintptr_t)1;
     } else {
-        result = malloc(size != 0 ? size : 1);
+        result = malloc((size_t)size + ROM_ROOM);
         if (result == NULL)
             goto done;
         uint32_t position = 0;
