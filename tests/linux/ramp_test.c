@@ -8,7 +8,7 @@
 #include "core_internals.h"
 #include "hires_runtime.h"
 
-#define ROWS 80
+#define ROWS 22 /* an array of the tables is 0x58 bytes, four for each row */
 #define GUARD 0xa5a5a5a5u
 
 static unsigned failures;
@@ -44,7 +44,7 @@ int main(void)
         steps30[i] = 0x40000000u / i;
         steps31[i] = 0x80000000u / i;
     }
-    for (unsigned round = 0; round < 200; round++) {
+    for (unsigned round = 0; round < 1000; round++) {
         size_t pixels = 0;
 
         memset(out32, 0xa5, sizeof(out32));
