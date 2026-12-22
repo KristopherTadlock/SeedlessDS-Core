@@ -22,12 +22,12 @@ nds_t nds_machine __attribute__((aligned(0x4000)));
 #include "core_internals.h"
 #include "mem_access.h"
 static int (*core_mprotect)(void *, size_t, int);
-static int (*core_setjmp)(void *);
+/* Called directly: the compiler has to know that this function returns twice. */
+extern int core_setjmp(void *) __asm__("_setjmp") __attribute__((returns_twice));
 
 int nds_start_game(nds_start_params_t *params, nds_rom_observer_fn on_rom_opened, void *context) {
     if (!core_mprotect) {
         core_mprotect = (int (*)(void *, size_t, int))sym_libc_mprotect;
-        core_setjmp   = (int (*)(void *))sym_libc__setjmp;
     }
     unsigned char *G = (unsigned char *)&nds_machine;
     platform_audio_t *ctl = PLATFORM_AUDIO;
@@ -233,24 +233,17 @@ void nds_machine_reset(unsigned char *machine) {
 }
 
 long nds_subsystem_notify_shutdown_pair(unsigned char *obj) {
-    void *a = PLATFORM_AUDIO->record_itf;
-    if (a == 0)
+    if (!platform_audio_mic_ready(PLATFORM_AUDIO))
         return (long)(intptr_t)obj;
 
     obj[0x40023] = 0;
     obj[0x40025] = 0;
 
-    void **vt_a = *(void ***)a;
-    long (*m0)(void *, long) = (long (*)(void *, long))vt_a[0];
-    m0(a, 1);
-
-    void *b = PLATFORM_AUDIO->recorder_queue;
-    void **vt_b = *(void ***)b;
-    long (*m1)(void *) = (long (*)(void *))vt_b[1];
-    long r = m1(b);
+    platform_audio_mic_record(PLATFORM_AUDIO, 0);
+    platform_audio_mic_clear(PLATFORM_AUDIO);
 
     PLATFORM_AUDIO->mic_started = 0;
-    return r;
+    return 0;
 }
 
 void nds_subsystem_hook_noop(void) {
@@ -264,11 +257,6 @@ int nds_frame_limiter_measure_returns_zero(void) {
 
 
 
-static void *vt_slot(void *vt, unsigned n) {
-    return rd_ptr((const uint8_t *)vt + (size_t)n * 8);
-}
-typedef void  (*fn_this)(void *this_);
-typedef void  (*fn_this_i)(void *this_, uint32_t a1);
 typedef void *(*fn_memset)(void *, int, size_t);
 
 void nds_subsystem_shutdown_release_objects(void)
@@ -277,65 +265,14 @@ void nds_subsystem_shutdown_release_objects(void)
     if (PLATFORM_AUDIO->active == 0)
         return;
 
-    void *obj_b = PLATFORM_AUDIO->play_itf;
     PLATFORM_AUDIO->active = 0;
-    void *vt_b  = rd_ptr(obj_b);
-    ((fn_this_i)vt_slot(vt_b, 0))(obj_b, 1);
-
-    void *obj_a = PLATFORM_AUDIO->player_queue;
-    void *vt_a  = rd_ptr(obj_a);
-    ((fn_this)vt_slot(vt_a, 1))(obj_a);
+    platform_audio_play(PLATFORM_AUDIO, 0);
+    platform_audio_clear(PLATFORM_AUDIO);
 
     ((fn_memset)sym_libc_memset)(PLATFORM_AUDIO->buffers, 0,
                                        sizeof PLATFORM_AUDIO->buffers);
 
-    void *obj_e = PLATFORM_AUDIO->player;
-    if (obj_e != NULL) {
-        void *vt_e = rd_ptr(obj_e);
-        ((fn_this)vt_slot(vt_e, 6))(obj_e);
-        PLATFORM_AUDIO->volume_itf = 0;
-        PLATFORM_AUDIO->play_itf = 0;
-        PLATFORM_AUDIO->player_queue = 0;
-        PLATFORM_AUDIO->player = 0;
-    }
-
-    void *obj_f = PLATFORM_AUDIO->recorder;
-    if (obj_f != NULL) {
-        void *obj_g = PLATFORM_AUDIO->record_itf;
-        if (obj_g != NULL) {
-
-            void *vt_g = rd_ptr(obj_g);
-            ((fn_this_i)vt_slot(vt_g, 0))(obj_g, 1);
-
-            void *obj_h = PLATFORM_AUDIO->recorder_queue;
-            void *vt_h  = rd_ptr(obj_h);
-            ((fn_this)vt_slot(vt_h, 1))(obj_h);
-        }
-
-        void *obj_f2 = PLATFORM_AUDIO->recorder;
-        void *vt_f   = rd_ptr(obj_f2);
-        ((fn_this)vt_slot(vt_f, 6))(obj_f2);
-
-        PLATFORM_AUDIO->recorder = 0;
-        PLATFORM_AUDIO->record_itf = 0;
-        PLATFORM_AUDIO->recorder_queue = 0;
-    }
-
-    void *obj_i = PLATFORM_AUDIO->output_mix;
-    if (obj_i != NULL) {
-        void *vt_i = rd_ptr(obj_i);
-        ((fn_this)vt_slot(vt_i, 6))(obj_i);
-        PLATFORM_AUDIO->output_mix = 0;
-    }
-
-    void *obj_j = PLATFORM_AUDIO->engine;
-    if (obj_j == NULL)
-        return;
-
-    void *vt_j = rd_ptr(obj_j);
-    ((fn_this)vt_slot(vt_j, 6))(obj_j);
-    PLATFORM_AUDIO->engine = 0;
-    PLATFORM_AUDIO->engine_itf = 0;
+    platform_audio_close(PLATFORM_AUDIO);
 }
 
 uint64_t nds_subsystem_hook_noop_1(uint64_t x0)
@@ -363,11 +300,6 @@ void audio_out_unmute_and_resume(spu_t *spu) {
     audio_out_restart_playback();
 }
 
-static void *slot0(void *obj) {
-    void **table = *(void ***)obj;
-    return table[0];
-}
-
 void audio_out_restart_playback(void) {
     platform_audio_t *G = PLATFORM_AUDIO;
 
@@ -380,21 +312,13 @@ void audio_out_restart_playback(void) {
     G->queued = 0;
     G->mic_total = 0;
     G->mic_slot = 0;
-    {
-        void *obj = G->play_itf;
-        long (*m)(void *, long) = (long (*)(void *, long))slot0(obj);
-        m(obj, 3);
-    }
+    platform_audio_play(G, 1);
 
     if (G->buffer_count != 0) {
         unsigned char *elem = G->buffers;
         for (uint64_t i = 0;; i++) {
             G->buffer_fill[i] = 0;
-            void *obj = G->player_queue;
-            uint32_t count = G->buffer_samples;
-            long (*m)(void *, void *, uint32_t) =
-                (long (*)(void *, void *, uint32_t))slot0(obj);
-            m(obj, elem, count << 1);
+            platform_audio_enqueue(G, elem, G->buffer_samples << 1);
 
             uint32_t n = G->buffer_count;
             elem += PLATFORM_AUDIO_BUFFER_BYTES;
@@ -402,28 +326,15 @@ void audio_out_restart_playback(void) {
         }
     }
 
-    if (G->mic_started != 0 && G->record_itf != 0) {
-        void *dst = G->recorder_queue;
-        long (*m)(void *, void *, uint32_t) =
-            (long (*)(void *, void *, uint32_t))slot0(dst);
-        m(dst, G->mic_buffers[0], PLATFORM_AUDIO_MIC_BUFFER_BYTES);
-
-        dst = G->recorder_queue;
-        m = (long (*)(void *, void *, uint32_t))slot0(dst);
-        m(dst, G->mic_buffers[1], PLATFORM_AUDIO_MIC_BUFFER_BYTES);
+    if (G->mic_started != 0 && platform_audio_mic_ready(G)) {
+        platform_audio_mic_enqueue(G, G->mic_buffers[0], PLATFORM_AUDIO_MIC_BUFFER_BYTES);
+        platform_audio_mic_enqueue(G, G->mic_buffers[1], PLATFORM_AUDIO_MIC_BUFFER_BYTES);
 
         G->mic_total = 2;
-        void *obj = G->record_itf;
-        long (*m2)(void *, long) = (long (*)(void *, long))slot0(obj);
-        m2(obj, 3);
+        platform_audio_mic_record(G, 1);
     }
 
-    {
-        void *obj = G->volume_itf;
-        uint32_t v = G->volume_millibel;
-        long (*m)(void *, uint32_t) = (long (*)(void *, uint32_t))slot0(obj);
-        m(obj, v);
-    }
+    platform_audio_volume(G, G->volume_millibel);
     G->closed = 0;
 }
 static void *(*core_memset)(void *, int, size_t);
@@ -478,18 +389,12 @@ void *nds_clear_state_blocks(unsigned char *obj) {
     A->itcm_variant_count = 0;
     return core_memset(A->main_ram_written_words, 0, sizeof A->main_ram_written_words);
 }
-static int    (*core_fseek)(void *, long, int);
-static size_t (*core_fwrite)(const void *, size_t, size_t, void *);
-static int    (*core_fflush)(void *);
 static int    (*core_fclose)(void *);
 static void   (*core_free)(void *);
 static int    (*core_close)(int);
 
 int nds_close_files(cart_t *cart) {
-    if (!core_fseek) {
-        core_fseek  = (int (*)(void *, long, int))            sym_libc_fseek;
-        core_fwrite = (size_t (*)(const void *, size_t, size_t, void *)) sym_libc_fwrite;
-        core_fflush = (int (*)(void *))                        sym_libc_fflush;
+    if (!core_fclose) {
         core_fclose = (int (*)(void *))                        sym_libc_fclose;
         core_free   = (void (*)(void *))                       sym_libc_free;
         core_close  = (int (*)(int))                           sym_libc_close;
@@ -499,18 +404,8 @@ int nds_close_files(cart_t *cart) {
         spi_memory_save_file(&cart->backup);
     }
 
-    if (cart->slot2.save_countdown != 0) {
-        if (cart->slot2.loaded != 0) {
-            if (cart->slot2.save != 0) {
-                void *stream = cart->slot2.file;
-                if (stream != 0) {
-                    core_fseek(stream, 0, 0);
-                    core_fwrite(cart->slot2.save, (size_t)cart->slot2.save_size, 1, stream);
-                    core_fflush(stream);
-                }
-            }
-        }
-    }
+    if (cart->slot2.save_countdown != 0)
+        cart_slot2_backup_save(&cart->slot2);
 
     if (cart->backup_data != 0) {
         core_free(cart->backup_data);

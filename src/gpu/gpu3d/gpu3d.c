@@ -10,6 +10,7 @@
 #include <time.h>
 #include "blob_symbols.h"
 #include "gpu3d.h"
+#include "seedlessds/platform.h"
 #include "../gpu.h"
 #include "cpu/arm.h"
 
@@ -307,9 +308,7 @@ unsigned recon_scale_output(void)
     if (recon_scale_pages && recon_scale_pages < e) {
         static int logged;
         if (!logged) { logged = 1;
-            typedef int (*fn_log)(int, const char *, const char *, ...);
-            void *l = sym_libc___android_log_print;
-            if (l) ((fn_log)l)(6, "reconDS",
+            platform_log(NDS_LOG_ERROR,
                 "SCALE MISMATCH: pages were laid out at x%u and x%u was requested; "
                 "delivering x%u to stay in bounds",
                 recon_scale_pages, e, recon_scale_pages); }

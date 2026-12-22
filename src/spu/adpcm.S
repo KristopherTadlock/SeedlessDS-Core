@@ -276,3 +276,5 @@ spu_adpcm_decode_block_body:
     strb w8, [x0, #192]
     ret
     .size spu_adpcm_decode_block_body, .-spu_adpcm_decode_block_body
+
+    .section .note.GNU-stack,"",%progbits

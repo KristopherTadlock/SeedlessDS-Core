@@ -15,6 +15,7 @@
 state_write_work_t state_write_work;
 #define SS(p) ((state_stream_t *)(p))
 #define CPU(p) ((arm_t *)(p))
+#include <unistd.h>
 #include <zlib.h>
 #include "mem_access.h"
 
@@ -2123,19 +2124,31 @@ typedef int (*fn_fclose)(void *);
 extern int str_vsprintf_caller_limit_4(char *dest, size_t size,
                               const char *format, ...);
 
+static int state_write_block(void *file, const void *data, size_t size) {
+    return size == 0 || ((fn_fwrite)sym_libc_fwrite)(data, size, 1, file) == 1;
+}
+
+static int state_write_close(void *file) {
+    int written = 1;
+#if defined(SEEDLESS_PLATFORM_LINUX)
+    /* The state replaces the older one below. Its data has to be on the card
+     * first, or a power cut leaves neither. */
+    written = fflush((FILE *)file) == 0 && fsync(fileno((FILE *)file)) == 0;
+#endif
+    return ((fn_fclose)sym_libc_fclose)(file) == 0 && written;
+}
+
 void *state_write_finish(void *arg) {
     uint8_t *state = arg;
-    fn_fwrite write_fn = (fn_fwrite)sym_libc_fwrite;
     fn_free_26 release = (fn_free_26)sym_libc_free;
-    fn_fclose close_fn = (fn_fclose)sym_libc_fclose;
     void *data = rd_ptr(state + 0x830);
+    void *file = rd_ptr(state + 0x808);
+    int written;
 
     if ((rd8(state + 0x838) & 1u) == 0) {
         const uint8_t *start = rd_ptr_u8(state + 0x820);
         const uint8_t *end = rd_ptr_u8(state + 0x828);
-        void *file = rd_ptr(state + 0x808);
-        write_fn(start, (size_t)(end - start), 1,
-                file);
+        written = state_write_block(file, start, (size_t)(end - start));
     } else {
         fn_compress_bound bound =
             (fn_compress_bound)sym_libc_compressBound;
@@ -2151,24 +2164,20 @@ void *state_write_finish(void *arg) {
         if (compress(output, &compressed_size, (uint8_t *)data + 0x40,
                      (unsigned long)origin_size) != 0) {
             release(output);
-            close_fn(rd_ptr(state + 0x808));
+            ((fn_fclose)sym_libc_fclose)(file);
             release(data);
             wr32(state + 0x83c, 0);
             return NULL;
         }
 
-        write_fn(data, 0x40, 1,
-                rd_ptr(state + 0x808));
-        volatile uint32_t in_file_size = (uint32_t)compressed_size;
-        write_fn((const void *)&in_file_size, 4, 1,
-                rd_ptr(state + 0x808));
-        uint32_t for_data_size = in_file_size;
-        write_fn(output, (size_t)for_data_size, 1,
-                rd_ptr(state + 0x808));
+        uint32_t in_file_size = (uint32_t)compressed_size;
+        written = state_write_block(file, data, 0x40)
+            && state_write_block(file, &in_file_size, sizeof in_file_size)
+            && state_write_block(file, output, in_file_size);
         release(output);
     }
 
-    close_fn(rd_ptr(state + 0x808));
+    written = state_write_close(file) && written;
     release(data);
 
     char tmp[0x420];
@@ -2179,9 +2188,18 @@ void *state_write_finish(void *arg) {
     str_vsprintf_caller_limit_4(dest, sizeof dest, format, state, 0x2f,
                         state + 0x400);
 
-    if (files_jni_env_invoke_and_release(tmp, dest) != 0) {
+    if (!written) {
+        /* A full card: the older state in this slot stays. */
+        platform_log(NDS_LOG_ERROR, "Cannot write the save state %s", dest);
+        files_jni_env_invoke_alternate(tmp);
+    } else if (files_jni_env_invoke_and_release(tmp, dest) != 0) {
+#if defined(SEEDLESS_PLATFORM_LINUX)
+        /* rename() replaces a file here, so removing the older one is no help. */
+        files_jni_env_invoke_alternate(tmp);
+#else
         files_jni_env_invoke_alternate(dest);
         files_jni_env_invoke_and_release(tmp, dest);
+#endif
     }
 
     wr32(state + 0x83c, 0);
@@ -2425,6 +2443,11 @@ int32_t state_save_file(uint8_t *machine, const char *path,
         create_thread = (fn_pthread_create)platform_thread_create;
     }
 
+    /* The state before this one is written under the same temporary name, so
+     * its file has to be done with. */
+    while (state_write_work.pending != 0)
+        sleep(1);
+
     uint8_t *block = (uint8_t *)reserve(0x680000);
     char tmp[0x480];
     str_vsprintf_caller_limit_4(tmp, sizeof tmp,
@@ -2495,9 +2518,6 @@ int32_t state_save_file(uint8_t *machine, const char *path,
     state_write_machine_blocks(machine, stream, STATE_STREAM_VERSION);
 
     uint8_t *work = (uint8_t *)&state_write_work;
-    while (rd32(work + 0x83c) != 0)
-        sleep(1);
-
     copy_bytes(work + 0x808, stream, 32);
     wr_ptr(work + 0x828, SS(stream)->cursor);
     wr_ptr(work + 0x830, block);

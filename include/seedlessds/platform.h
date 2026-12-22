@@ -105,11 +105,32 @@ struct nds_platform {
     void (*log)(void *user, int level, const char *message);
 };
 
+/* nds_create() takes the callbacks a frontend provides and keeps its own copy
+ * of them, so the structure may live on the caller's stack. `user`, `name`,
+ * `files.resolve`, `audio` and `log` are used; a NULL entry keeps the
+ * platform's own behaviour. The remaining tables describe the core's own
+ * primitives and are not replaceable: the core stores its mutexes and
+ * condition variables in fixed-size fields.
+ *
+ * files.resolve(user, name, path, size) writes the host path for a virtual
+ * path of the core ("SeedlessDS/..." for data files, "User/..." for saves) and
+ * returns 0. Any other value makes the core use its default location.
+ *
+ * audio.open(user, rate, channels, fill, fill_user) starts an output device and
+ * returns 0. The device calls fill(fill_user, samples, frames) from its own
+ * thread and gets interleaved signed 16-bit samples, silence when the core has
+ * none. After audio.close() returns, fill must not be called again.
+ *
+ * audio.mic_read(user, samples, frames) must not block. It returns how many
+ * mono signed 16-bit frames it wrote; the core fills the rest with silence. */
 const nds_platform_t *nds_platform_default(void);
 
 void *platform_file_open(const char *path, const char *mode);
 int platform_file_open_fd(const char *path, int flags);
 int platform_file_stat(const char *path, void *out);
+
+void platform_configure(const nds_platform_t *platform);
+void platform_log(int level, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 int platform_mutex_init(void *mutex, void *attr);
 int platform_cond_init(void *cond, void *attr);

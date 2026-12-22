@@ -11,6 +11,9 @@
 #include "platform/audio.h"
 #include "core_internals.h"
 #include "mem_access.h"
+#if defined(SEEDLESS_PLATFORM_LINUX)
+#include "platform/linux/linux_platform.h"
+#endif
 
 uint64_t mirror_hook_noop(uint64_t x0)
 {
@@ -34,6 +37,23 @@ int mirror_query_unsupported_clone(long a0, long a1, long a2, long a3, long a4, 
     (void)a4; (void)a5; (void)a6; (void)a7;
     return -1;
 }
+
+/* Android's shared memory refuses a mapping longer than the region, and the
+ * code below then asks for a region of the full window size. A Linux memfd
+ * accepts such a mapping and faults on the first access past its end, so it is
+ * created at the window size at once; it is sparse and costs nothing. */
+#if defined(SEEDLESS_PLATFORM_LINUX)
+#define SHARED_REGION_BYTES 0x4000000UL
+#define VRAM_REGION_BYTES 0x800000UL
+
+int32_t mirror_shm_create(const char *name, uint32_t size, int32_t level_api)
+{
+    (void)level_api;
+    return linux_shared_memory_create(name, size);
+}
+#else
+#define SHARED_REGION_BYTES 0x414000UL
+#define VRAM_REGION_BYTES 0xa8000UL
 
 typedef void   *(*fn_dlopen)(const char *, int);
 typedef void   *(*fn_dlsym)(void *, const char *);
@@ -92,6 +112,7 @@ int32_t mirror_shm_create(const char *name, uint32_t size, int32_t level_api) {
 
     return fd;
 }
+#endif
 
 void *mirror_get_fixed_page_ptr(void) {
 
@@ -262,13 +283,15 @@ uint32_t mirror_write_block_via_regions(unsigned char *table, void *ctx, uint32_
         (void *(*)(void *, const void *, uint64_t))sym_libc_memcpy;
 
     uint32_t accumulated = 0;
-    void (*perword)(void *, uint32_t, uint32_t) = 0;
 
     for (;;) {
+        void (*perword)(void *, uint32_t, uint32_t) = 0;
         uint32_t ireg = dir >> 23;
+        if (ireg >= BUS_ARM9_REGIONS) /* no memory there, nor in the table */
+            return accumulated;
         unsigned char *e = table + (uint64_t)ireg * 96;
         uint32_t mask = *(uint32_t *)e;
-        uint32_t size = mask + 1;
+        uint32_t size = mask + 1 - (dir & mask); /* to the end of the region's memory */
 
         void *(*before)(void *, void *, uint32_t) =
             *(void *(**)(void *, void *, uint32_t))(e + 72);
@@ -304,14 +327,15 @@ uint32_t mirror_write_block_via_regions(unsigned char *table, void *ctx, uint32_
         } else if (perword == 0) {
             dir += chunk;
             origin += chunk;
-        } else if (chunk != 0) {
-            do {
-                uint32_t v = *(uint32_t *)origin;
-                origin += 4;
-                perword(ctx, dir & mask, v);
-                chunk -= 4;
-                dir += 4;
-            } while (chunk != 0);
+        } else {
+            /* whole words; the rest of a last one goes nowhere */
+            for (uint32_t at = 0; chunk - at >= 4; at += 4) {
+                uint32_t v;
+                memcpy(&v, origin + at, 4);
+                perword(ctx, (dir + at) & mask, v);
+            }
+            dir += chunk;
+            origin += chunk;
         }
 
         if (remaining == 0)
@@ -435,8 +459,7 @@ int32_t mirror_memory_subsystem_create(uint8_t *param_1, uint8_t *param_2) {
     char name_buf[256];
 
     p_sprintf(name_buf, (long)(uintptr_t)pcpu, NAME_REGION_A);
-    int32_t  fd_a  = p_shm_create(name_buf, 0x414000UL
-);
+    int32_t  fd_a  = p_shm_create(name_buf, SHARED_REGION_BYTES);
     void    *ptr_a = p_mmap(NULL, 0x4000000UL, 3, 1, fd_a, 0);
     if (ptr_a == (void *)-1) {
         p_close_core(fd_a);
@@ -486,8 +509,7 @@ int32_t mirror_memory_subsystem_create(uint8_t *param_1, uint8_t *param_2) {
 
     p_sprintf(name_buf, 0x4000L
 , NAME_REGION_B);
-    int32_t  fd_b  = p_shm_create(name_buf, 0xa8000UL
-);
+    int32_t  fd_b  = p_shm_create(name_buf, VRAM_REGION_BYTES);
     void    *ptr_b = p_mmap(NULL, 0x800000UL, 3, 1, fd_b, 0);
     if (ptr_b == (void *)-1) {
         p_close_core(fd_b);

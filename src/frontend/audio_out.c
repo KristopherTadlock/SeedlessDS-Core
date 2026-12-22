@@ -8,6 +8,7 @@
 #include "frontend/audio_out.h"
 #include "frontend/mic_default_sample.h"
 #include "frontend/audio_out_silence.h"
+#include "core_internals.h"
 #include "mem_access.h"
 
 void audio_out_unmute_and_resume(spu_t *spu);
@@ -15,22 +16,18 @@ void audio_out_unmute_and_resume(spu_t *spu);
 int32_t audio_out_mode = 2;
 uint32_t audio_out_enabled = 1;
 float audio_out_volume = 4.0f;
+platform_audio_t platform_audio_state;
+atomic_int platform_audio_mic_waiting;
 
-#define BUFFER_OFF       0x107290UL
-
-
-
-
-typedef uint32_t (*fn_vtable0)(void *this_, const void *buffer, uint32_t len);
 
 void audio_out_queue_callback(void *caller, void *context) {
     unsigned int flag;
     unsigned int increment;
     uint64_t accumulator;
     unsigned int counter;
-    void *obj;
-    void *vtable;
-    fn_vtable0 method;
+
+    (void)caller;
+    (void)context;
 
     flag = PLATFORM_AUDIO->closed;
     if (flag != 0) {
@@ -49,13 +46,8 @@ void audio_out_queue_callback(void *caller, void *context) {
         return;
     }
 
-    obj = PLATFORM_AUDIO->player_queue;
-    vtable = rd_ptr(obj);
-    method = (fn_vtable0)rd_ptr(vtable);
-
-    method(obj, audio_out_silence, increment << 1);
+    platform_audio_enqueue(PLATFORM_AUDIO, audio_out_silence, increment << 1);
 }
-#undef BUFFER_OFF
 
 void audio_out_set_mode_word(uint32_t a0) {
     audio_out_mode = (int32_t)a0;
@@ -84,11 +76,6 @@ long audio_out_set_runtime_word(long a0) {
     return a0;
 }
 
-static void *method(void *obj, int shift) {
-    unsigned char **table = *(unsigned char ***)obj;
-    return *(void **)((unsigned char *)table + shift);
-}
-
 int audio_out_start(unsigned char *machine) {
 
     platform_audio_t *g = PLATFORM_AUDIO;
@@ -111,66 +98,7 @@ int audio_out_start(unsigned char *machine) {
     g->buffer_samples = b;
     g->mic_started = 0;
 
-    ((void (*)(void *, uint32_t, void *, uint32_t, void *, void *))sym_libc_slCreateEngine)(
-        &g->engine, 0, 0, 0, 0, 0);
-
-    void *engine = g->engine;
-    ((void (*)(void *, uint32_t))method(engine, 0))(engine, 0);
-
-    engine = g->engine;
-    ((void (*)(void *, SLInterfaceID, void *))method(engine, 24))(
-        engine, SL_IID_ENGINE, &g->engine_itf);
-
-    void *im = g->engine_itf;
-    ((void (*)(void *, void *, uint32_t, void *, void *))method(im, 56))(
-        im, &g->output_mix, 0, 0, 0);
-
-    void *mix = g->output_mix;
-    ((void (*)(void *, uint32_t))method(mix, 0))(mix, 0);
-
-    unsigned char m[128];
-    static const uint32_t pcm_format_head[4] = { 2u, 2u, 44100000u, 16u };
-    static const uint32_t pcm_format_tail[4] = { 16u, 16u, 3u, 2u };
-    __builtin_memcpy(m + 64, pcm_format_head, 16);
-    __builtin_memcpy(m + 76, pcm_format_tail, 16);
-    *(uint32_t *)(m + 32) = 4;
-    *(void **)(m + 48) = m + 96;
-    *(void **)(m + 56) = m + 64;
-    *(void **)(m + 16) = m + 32;
-    *(uint64_t *)(m + 24) = 0;
-    *(void **)(m + 40) = g->output_mix;
-    *(uint32_t *)(m + 96) = 0x800007bdu;
-    *(uint32_t *)(m + 100) = g->buffer_count;
-    *(uint64_t *)(m + 8) = 0x100000001ull;
-
-    SLInterfaceID id_tail = SL_IID_BUFFERQUEUE;
-    SLInterfaceID id_vol  = SL_IID_VOLUME;
-    *(SLInterfaceID *)(m + 104) = id_tail;
-    *(SLInterfaceID *)(m + 112) = id_vol;
-
-    im = g->engine_itf;
-    ((void (*)(void *, void *, void *, void *, uint32_t, void *, void *))
-        method(im, 16))(im, &g->player, m + 48, m + 16, 2, m + 104, m + 8);
-
-    void *rep = g->player;
-    ((void (*)(void *, uint32_t))method(rep, 0))(rep, 0);
-
-    rep = g->player;
-    ((void (*)(void *, SLInterfaceID, void *))method(rep, 24))(
-        rep, SL_IID_PLAY, &g->play_itf);
-
-    rep = g->player;
-    ((void (*)(void *, SLInterfaceID, void *))method(rep, 24))(rep, id_tail, &g->player_queue);
-
-    void *queue = g->player_queue;
-    ((void (*)(void *, void *, void *))method(queue, 24))(
-        queue, (void *)audio_out_queue_callback, 0);
-
-    rep = g->player;
-    ((void (*)(void *, SLInterfaceID, void *))method(rep, 24))(rep, id_vol, &g->volume_itf);
-
-    void *play = g->play_itf;
-    ((void (*)(void *, uint32_t))method(play, 0))(play, 3);
+    platform_audio_open(g);
 
     ((void *(*)(void *, int, unsigned long))sym_libc_memset)(g->buffers, 0, sizeof g->buffers);
 
@@ -179,9 +107,7 @@ int audio_out_start(unsigned char *machine) {
         unsigned char *value = g->buffers;
         for (uint64_t i = 0; i < n; i++) {
             g->buffer_fill[i] = 0;
-            void *c = g->player_queue;
-            uint32_t size = g->buffer_samples << 1;
-            ((void (*)(void *, void *, uint32_t))method(c, 0))(c, value, size);
+            platform_audio_enqueue(g, value, g->buffer_samples << 1);
             n = g->buffer_count;
             value += 0x2df0;
         }
@@ -207,21 +133,16 @@ int audio_out_stop_and_mute(spu_t *spu) {
     if (bl->active != 0) {
         bl->closed = 1;
 
-        void **o1 = (void **)bl->player_queue;
-        ((void (*)(void *))(*(void ***)o1)[1])(o1);
-
-        void **o2 = (void **)bl->play_itf;
-        ((void (*)(void *, uint32_t))(*(void ***)o2)[0])(o2, 1);
+        platform_audio_clear(bl);
+        platform_audio_play(bl, 0);
 
         ((void *(*)(void *, int, unsigned long))sym_libc_memset)(
             bl->buffers, 0, sizeof bl->buffers);
 
         if (bl->mic_started != 0) {
-            void **o3 = (void **)bl->record_itf;
-            if (o3 != 0) {
-                ((void (*)(void *, uint32_t))(*(void ***)o3)[0])(o3, 1);
-                void **o4 = (void **)bl->recorder_queue;
-                ((void (*)(void *))(*(void ***)o4)[1])(o4);
+            if (platform_audio_mic_ready(bl)) {
+                platform_audio_mic_record(bl, 0);
+                platform_audio_mic_clear(bl);
             }
         }
     }
@@ -239,17 +160,6 @@ void audio_out_resume_after_stop(spu_t *spu, uint32_t stop_result)
     audio_out_unmute_and_resume(spu);
 }
 
-#define OFF_FLAG2    0x3c9b040UL
-
-
-
-
-
-static void *vt_slot(void *vt, unsigned n) {
-    return rd_ptr((const uint8_t *)vt + (size_t)n * 8);
-}
-typedef void  (*fn_this)(void *this_);
-typedef void  (*fn_this_i)(void *this_, uint32_t a1);
 typedef void *(*fn_memset)(void *, int, size_t);
 
 void audio_out_flush_queues(void)
@@ -260,13 +170,8 @@ void audio_out_flush_queues(void)
 
     PLATFORM_AUDIO->closed = 1;
 
-    void *obj_a = PLATFORM_AUDIO->player_queue;
-    void *vt_a  = rd_ptr(obj_a);
-    ((fn_this)vt_slot(vt_a, 1))(obj_a);
-
-    void *obj_b = PLATFORM_AUDIO->play_itf;
-    void *vt_b  = rd_ptr(obj_b);
-    ((fn_this_i)vt_slot(vt_b, 0))(obj_b, 1);
+    platform_audio_clear(PLATFORM_AUDIO);
+    platform_audio_play(PLATFORM_AUDIO, 0);
 
     ((fn_memset)sym_libc_memset)(PLATFORM_AUDIO->buffers, 0,
                                        sizeof PLATFORM_AUDIO->buffers);
@@ -274,18 +179,12 @@ void audio_out_flush_queues(void)
     if (PLATFORM_AUDIO->mic_started == 0)
         return;
 
-    void *obj_c = PLATFORM_AUDIO->record_itf;
-    if (obj_c == NULL)
+    if (!platform_audio_mic_ready(PLATFORM_AUDIO))
         return;
 
-    void *vt_c = rd_ptr(obj_c);
-    ((fn_this_i)vt_slot(vt_c, 0))(obj_c, 1);
-
-    void *obj_d = PLATFORM_AUDIO->recorder_queue;
-    void *vt_d  = rd_ptr(obj_d);
-    ((fn_this)vt_slot(vt_d, 1))(obj_d);
+    platform_audio_mic_record(PLATFORM_AUDIO, 0);
+    platform_audio_mic_clear(PLATFORM_AUDIO);
 }
-#undef OFF_FLAG2
 
 void audio_out_set_volume_db(uint32_t vol) {
 
@@ -400,4 +299,182 @@ int audio_out_load_wav(spu_t *spu, const char *path) {
 fail:
     close_fn(f);
     return -1;
+}
+
+void platform_audio_output_feed_frame(spu_t *spu)
+{
+
+    static void *(*s_memcpy)(void*, const void*, size_t);
+    static void *(*s_memset)(void*, int, size_t);
+    if (!s_memcpy) s_memcpy = (void *(*)(void*, const void*, size_t))sym_libc_memcpy;
+    if (!s_memset) s_memset = (void *(*)(void*, int, size_t))sym_libc_memset;
+
+    unsigned char *ctx = (unsigned char *)spu;
+    if (spu->mixer.muted != 0)      goto L_5;
+    if (PLATFORM_AUDIO->closed != 0)          goto L_5;
+
+    int requested = spu->mixer.mic_enabled && spu->mixer.mic_init_pending;
+    int use_device = audio_out_enabled && !PLATFORM_AUDIO->sound_disabled && !spu->recording.active;
+    spu->mixer.mic_init_pending = 0;
+    if (!use_device && PLATFORM_AUDIO->mic_started)
+        nds_subsystem_notify_shutdown_pair(ctx);
+    if (!requested || !use_device) {
+        if (atomic_load_explicit(&platform_audio_mic_waiting, memory_order_relaxed))
+            atomic_store(&platform_audio_mic_waiting, 0);
+    }
+    if (requested && !use_device && !spu->mixer.mic_loaded)
+        mic_init_recorder((long)(uintptr_t)ctx, 0);
+    if (requested && use_device && !PLATFORM_AUDIO->mic_started && !spu->mixer.mic_init_failed &&
+        !atomic_load_explicit(&platform_audio_mic_waiting, memory_order_relaxed)) {
+        atomic_store(&platform_audio_mic_waiting, 1);
+        if (platform_audio_mic_permitted()) {
+            if (mic_init_recorder((long)(uintptr_t)ctx, 1) < 0) spu->mixer.mic_init_failed = 1;
+            atomic_store(&platform_audio_mic_waiting, 0);
+        }
+    }
+
+    {
+        uint32_t count = spu->output_written;
+        platform_audio_t *au = PLATFORM_AUDIO;
+        nds_capture_audio(ctx, count & 0x7fffffffu);
+
+        if (spu->mixer.mic_loaded != 0) {
+
+            if (PLATFORM_AUDIO->sound_disabled == 0) goto L_conv;
+            {
+                uint32_t n = count & 0x7fffffffu;
+                if (n != 0) {
+                    unsigned char *table = (unsigned char *)PLATFORM_AUDIO->mic_samples;
+                    uint32_t idx   = PLATFORM_AUDIO->mic_sample_index;
+                    uint32_t half = MIC_DEFAULT_SAMPLE_BYTES >> 1;
+                    unsigned char *dst = spu->mic_buffer;
+                    for (uint32_t i = 0; i < n; i++) {
+                        int16_t sample = rd16s(table + (size_t)idx * 2);
+                        uint32_t nidx = idx + 1;
+                        idx = (nidx >= half) ? 0u : nidx;
+
+                        int32_t v  = sample;
+                        int32_t r1 = v >> 2;
+                        int32_t r2 = v << 1;
+                        int32_t av = (v < 0) ? -v : v;
+                        int32_t sel = (av < 0x2000) ? r1 : r2;
+                        if (sel > 32767)  sel = 32767;
+                        if (sel < -32767) sel = -32767;
+
+                        PLATFORM_AUDIO->mic_sample_index = idx;
+                        wr16(dst, (int16_t)sel);
+                        dst += 2;
+                    }
+                }
+            }
+
+        }
+
+    L_1:
+
+        if (PLATFORM_AUDIO->mic_enabled != 0) goto L_4;
+
+    L_2:
+
+        {
+            uint32_t w9 = PLATFORM_AUDIO->queued;
+            uint32_t w8 = PLATFORM_AUDIO->buffer_count;
+            if (w9 >= w8) goto L_4;
+        }
+
+        {
+            uint32_t idx = au->buffer_index;
+            uint32_t table_val = au->buffer_fill[idx];
+            unsigned char *channel = au->buffers + (size_t)idx * PLATFORM_AUDIO_BUFFER_BYTES;
+            unsigned char *dst   = channel + (size_t)table_val * 2;
+
+            s_memcpy(dst, ctx, (size_t)count << 1);
+
+            uint32_t table_val2 = au->buffer_fill[idx];
+            uint32_t updated = table_val2 + PLATFORM_AUDIO_SAMPLES_PER_FRAME;
+            au->buffer_fill[idx] = updated;
+
+            uint32_t cap = au->buffer_samples;
+            if (updated < cap) goto L_4;
+
+            platform_audio_enqueue(au, channel, cap << 1);
+            {
+                uint32_t idx2 = au->buffer_index;
+                au->buffer_fill[idx2] = 0;
+                uint32_t cap2 = au->buffer_count;
+                uint32_t gen  = au->queued;
+                uint32_t nw   = idx2 + 1;
+                uint32_t q    = nw / cap2;
+                uint32_t r    = nw - q * cap2;
+                au->buffer_index = r;
+                au->queued = gen + 1;
+            }
+            goto L_4;
+        }
+
+    L_conv:
+
+        {
+            if (!platform_audio_mic_ready(PLATFORM_AUDIO) || !PLATFORM_AUDIO->mic_started) goto L_3;
+
+            uint32_t n = count & 0x7fffffffu;
+            if (n != 0) {
+
+                float gain = audio_out_volume;
+                unsigned char *source  = (unsigned char *)au->mix;
+                unsigned char *dest = spu->mic_buffer;
+                for (uint32_t i = 0; i < n; i++) {
+                    int16_t sample = rd16s(source + (size_t)i * 2);
+                    float normalized = (float)sample * (1.0f / 32768.0f);
+                    float mag = normalized * (gain * normalized);
+                    float with_sign = (sample < 0) ? -(mag * 32768.0f) : (mag * 32768.0f);
+                    int32_t v = (int32_t)with_sign;
+                    if (v > 32767)  v = 32767;
+                    if (v < -32767) v = -32767;
+                    wr16(dest + (size_t)i * 2, (int16_t)v);
+                }
+            }
+
+            if (audio_out_enabled != 0) {
+                uint32_t slot = au->mic_slot;
+                unsigned char *src = au->mic_buffers[slot];
+                unsigned char *dst = (unsigned char *)au->mix;
+                s_memcpy(dst, src, 0x1000);
+
+                uint32_t total = au->mic_total;
+                if (total <= 4) {
+                    uint32_t updated_slot = ((slot + 1u) & 0xffu) % PLATFORM_AUDIO_MIC_QUEUE_DEPTH;
+                    au->mic_slot = (uint8_t)updated_slot;
+                    au->mic_total = total + 1u;
+
+                    platform_audio_mic_enqueue(au, au->mic_buffers[updated_slot], n);
+
+                    if (PLATFORM_AUDIO->mic_enabled != 0) goto L_4;
+                    goto L_2;
+                }
+            }
+            goto L_1;
+        }
+
+    L_3:
+
+        s_memset(spu->mic_buffer, 0, (size_t)count << 2);
+        if (PLATFORM_AUDIO->mic_enabled == 0) goto L_2;
+        goto L_4;
+
+    L_4:
+
+        {
+            uint64_t g68 = PLATFORM_AUDIO->accumulated;
+            g68 -= (uint64_t)(count & 0x7fffffffu);
+            PLATFORM_AUDIO->accumulated = g68;
+        }
+        spu->output_written = 0;
+        return;
+    }
+
+L_5:
+
+    spu->output_written = 0;
+    return;
 }

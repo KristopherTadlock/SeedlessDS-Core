@@ -5,9 +5,6 @@
 #include <locale.h>
 #include <stdlib.h>
 #include <unistd.h>
-#if defined(__ANDROID__)
-#include <android/log.h>
-#endif
 #include <stdint.h>
 #include "hires_runtime.h"
 #include "seedlessds/nds.h"
@@ -171,17 +168,26 @@ void *archive_open_rom(const char *path, const char *cache,
     if (data_p == 0) { c_free(b); return 0; }
 
     uint32_t len = *(uint32_t *)(b + 16);
-    if (len == 0) { c_free(b); return 0; }
+    if (len < 0x200) { /* shorter than a header, which is read below */
+        if (cache == 0) c_free(data_p);
+        c_free(b);
+        return 0;
+    }
     *(uint8_t *)(b + 28) = 0;
     *(uint32_t *)(b + 20) = len;
 
     if (cache == 0) {
-        if (clip == 0) return b;
         uint32_t fits = *(uint32_t *)((unsigned char *)data_p + 128);
+        if (clip == 0 || fits - 1 >= len) fits = len;
+        if (fits < len) {
+            void *less = ((void *(*)(void *, unsigned long))sym_libc_realloc)(
+                                data_p, (unsigned long)fits + ROM_ROOM);
+            if (less != 0) data_p = less;
+        }
+        /* the extractors have left this room */
+        __builtin_memset((unsigned char *)data_p + fits, 0xff, ROM_ROOM);
+        *(void **)(b + 8) = data_p;
         *(uint32_t *)(b + 20) = fits;
-        if ((fits - 1) >= len) { *(uint32_t *)(b + 20) = len; return b; }
-        *(void **)(b + 8) = ((void *(*)(void *, unsigned long))sym_libc_realloc)(
-                                data_p, fits);
         return b;
     }
 
@@ -647,7 +653,7 @@ static SRes archive_7z_allocation_status(const CSzCoderInfo *coder, uint32_t out
             return SZ_ERROR_DATA;
         required += props.dicSize;
     }
-#if defined(__ANDROID__)
+#if defined(__linux__)
     if (required == 0)
         return SZ_OK;
     FILE *info = fopen("/proc/meminfo", "r");
@@ -850,7 +856,7 @@ next:
         }
     } else {
         uint32_t size = rd32(output_size);
-        memory = ((malloc_t)sym_libc_malloc)(size);
+        memory = ((malloc_t)sym_libc_malloc)((size_t)size + ROM_ROOM);
         out_stream->Write = archive_7z_window_sink_write;
         wr_ptr(output + 8, memory);
         wr64(output + 16, 0);
@@ -1609,6 +1615,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
     signed_size = core_lseek(descriptor, 0, 2);
     size = (uint64_t)signed_size;
     core_lseek(descriptor, 0, 0);
+    if (signed_size < 0x16) /* the end record alone is longer */
+        return -1;
 
     if (!core_mmap)
         core_mmap = (fn_mmap_16)sym_libc_mmap;
@@ -1657,7 +1665,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
         uint32_t offset_local;
         uint16_t len_file;
 
-        if (rd32((const void *)entry) != UINT32_C(0x02014b50))
+        if (entry + 46 > end_map ||
+            rd32((const void *)entry) != UINT32_C(0x02014b50))
             goto cleanup;
 
         offset_local = rd32((const void *)(entry + 42));
@@ -1686,6 +1695,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
             uint32_t is_zero;
             uint32_t outside;
 
+            if (size - offset_local < 30) /* the fixed part of the local header */
+                goto cleanup;
             if (rd32((const void *)local) != UINT32_C(0x04034b50))
                 goto cleanup;
 
@@ -2014,7 +2025,7 @@ void *archive_zip_extract_entry(const char *path, const char *name,
         if (stream == NULL) {
             if (!core_malloc)
                 core_malloc = (fn_malloc_18)sym_libc_malloc;
-            result = core_malloc((uint64_t)uncompressed_size);
+            result = core_malloc((uint64_t)uncompressed_size + ROM_ROOM);
             if (result == NULL)
                 goto error_no_buffer;
 
@@ -2084,7 +2095,7 @@ void *archive_zip_extract_entry(const char *path, const char *name,
             buffer_output = core_malloc(0x20000);
             inflated_dest = buffer_output;
         } else {
-            inflated_dest = core_malloc((uint64_t)uncompressed_size);
+            inflated_dest = core_malloc((uint64_t)uncompressed_size + ROM_ROOM);
         }
         if (inflated_dest == NULL)
             goto cleanup;
@@ -2244,11 +2255,7 @@ static void rar_error(rar_reader_t *reader, const char *message)
         message = archive_error_string(reader->archive);
     if (message == NULL)
         message = "Invalid or unsupported RAR archive";
-#if defined(__ANDROID__)
-    __android_log_print(ANDROID_LOG_ERROR, "reconDS", "RAR: %s", message);
-#else
-    fprintf(stderr, "RAR: %s\n", message);
-#endif
+    platform_log(NDS_LOG_ERROR, "RAR: %s", message);
 }
 
 static void rar_close(rar_reader_t *reader)
@@ -2450,7 +2457,7 @@ void *archive_rar_extract_by_extension(const char *path, const char *extension,
             goto done;
         result = (void *)(uintptr_t)1;
     } else {
-        result = malloc(size != 0 ? size : 1);
+        result = malloc((size_t)size + ROM_ROOM);
         if (result == NULL)
             goto done;
         uint32_t position = 0;

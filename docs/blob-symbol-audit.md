@@ -1,18 +1,28 @@
 # Blob-symbol audit
 
-Inventory only — no code change. `src/blob_symbols.h` binds 133 symbols
-(132 function aliases plus the `optarg` variable) through `__asm__` labels so
-reconstructed code can call them through `sym_libc_*` names. This audit
-classifies every bound symbol by what provides it on Android today and what a
-future Linux platform layer would need. It is the checklist for closing the
-platform seam; nothing here changes the Android build.
+`src/blob_symbols.h` binds symbols through `__asm__` labels so reconstructed
+code can call them through `sym_libc_*` names: 133 on Android (132 function
+aliases plus the `optarg` variable), 131 on Linux. This audit classifies every
+bound symbol by what provides it.
 
-Classification summary: 91 system-provided, 36 GL,
-4 internal/shim, 2 Android-only.
+| Provided by | Android | Linux |
+|---|---|---|
+| System (libc, libm, zlib, libdl, pthread) | 91 | 91 |
+| GLES2 | 36 | 36 |
+| This tree | 4 | 4 |
+| Android only | 2 | 0 |
+
+`.github/workflows/linux.yml` checks the Linux library with `nm`: a reference to
+an Android log, property, shared memory, native window, asset, JNI or OpenSL ES
+symbol fails the build. It also builds the Android library before and after a
+change and fails when their imports differ.
 
 ## Android-only (2)
 
-No Linux equivalent under the same name. `__android_log_print` is liblog; the Linux replacement is the platform log callback declared in `include/seedlessds/platform.h` (currently NULL/uncalled). `slCreateEngine` is OpenSL ES; Linux audio goes through the platform audio interface (SDL/ALSA), not this symbol. `__android_log_print` is called from shared code today (`src/gpu/gpu3d/gpu3d.c`, `src/frontend/archive/archive.c`) and platform code (`src/platform/crash_report.c`); `slCreateEngine` only from `src/frontend/audio_out.c`. Removing them is a seam change, not just a link change. (Category naming: design doc said "SDL-provided"; the 36 GL symbols are GLES2 entry points, named as such here.)
+Bound only when `__ANDROID__` is defined. Shared code reaches both through the platform layer:
+
+- `__android_log_print`: shared code calls `platform_log` (`include/seedlessds/platform.h`). Linux writes to standard error, or to the callback the frontend sets.
+- `slCreateEngine`: `src/frontend/audio_out.c` and `src/frontend/mic.c` use the device interface in `src/platform/audio.h`. Android implements it with OpenSL ES (`src/platform/android/audio.c`), Linux with the frontend's callbacks (`src/platform/linux/audio.c`).
 
 | Symbol |
 |---|
@@ -22,7 +32,7 @@ No Linux equivalent under the same name. `__android_log_print` is liblog; the Li
 
 ## Internal / shim-required (4)
 
-Defined in this tree, not by the OS: `gpu3d_raster_texel_unpack_nibbles` in `src/gpu/gpu3d/raster/texture.c`; `recon_clock_time`, `recon_clock_localtime`, and `recon_pthread_create` in `src/platform/threads.c`. A Linux build needs the same definitions (the clock/thread shims are platform code and move with the platform layer; the raster helper is shared).
+Defined in this tree, not by the OS: `gpu3d_raster_texel_unpack_nibbles` in `src/gpu/gpu3d/raster/texture.c`; `recon_clock_time`, `recon_clock_localtime`, and `recon_pthread_create` in `src/platform/threads.c`. Both builds use the same definitions.
 
 | Symbol |
 |---|
@@ -34,7 +44,7 @@ Defined in this tree, not by the OS: `gpu3d_raster_texel_unpack_nibbles` in `src
 
 ## GL (GLES2 surface) (36)
 
-Provided by libGLESv2 on Android. The same entry-point names exist in Linux GLES2 (via EGL/SDL), so the binding surface carries over; what does not automatically carry over is context creation, surfaceless/pbuffer behaviour, and extension availability, which belong to the platform video seam. No desktop-GL-only or GLES3-only names are bound.
+Provided by libGLESv2 on Android. On Linux they come from libGLESv2 too (Mesa). Creating the context and presenting are the work of the frontend; the tests use a surfaceless EGL context. No desktop-GL-only or GLES3-only names are bound.
 
 | Symbol |
 |---|
@@ -78,7 +88,10 @@ Provided by libGLESv2 on Android. The same entry-point names exist in Linux GLES
 
 ## System-provided (libc / libm / libz / libdl / pthread) (91)
 
-POSIX/libc names expected from the system C library on Linux (glibc or musl), plus `compress`/`uncompress`/`compressBound` from zlib, `log10` from libm, `dlopen`/`dlsym`/`dlclose` from libdl (in libc on modern glibc), and the `pthread_*` set. Caveats a Linux build must verify rather than assume: `stat`/`fstat` structure ABI, `_setjmp`/`longjmp` semantics, `gettid`/`getpagesize`/`memalign` availability, wide-char/locale behaviour of `mbrlen`/`mbrtowc`/`wcrtomb`/`wcslen`, and `optarg` as a writable variable alias.
+POSIX/libc names expected from the system C library on Linux (glibc or musl), plus `compress`/`uncompress`/`compressBound` from zlib, `log10` from libm, `dlopen`/`dlsym`/`dlclose` from libdl (in libc on modern glibc), and the `pthread_*` set. Two things need care on glibc:
+
+- `pthread_mutex_t` and `pthread_cond_t` do not fit the fields the reconstructed structures have for bionic's, so the Linux layer puts futex locks of its own there (`src/platform/linux/sync.c`).
+- `_setjmp` has to be declared `returns_twice`, which GCC does not infer from an alias (`src/core/nds.c`).
 
 | Symbol |
 |---|

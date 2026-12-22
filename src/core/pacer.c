@@ -26,6 +26,12 @@ static uint64_t early_wait_accumulated;
 static uint64_t wireless_wait_deadline;
 static uint64_t input_work_last;
 static uint64_t input_work_base;
+static uint64_t last_run;
+
+/* The pacer compares 32-bit times. When a frame took longer than this, or the
+ * clock went back, the process stood still or the clock was set: the frames in
+ * between are neither waited for nor caught up. */
+#define CLOCK_JUMP_US 1000000u
 
 #define DEFAULT_STEP 50000u
 #define FRAME_CYCLES (263u * 4260u)
@@ -102,6 +108,7 @@ void pacer_init(unsigned char *ctx)
     wireless_wait_deadline = 0;
     __atomic_store_n(&raster_budget, 0u, __ATOMIC_RELAXED);
     early_wait_ticks = 0;
+    last_run = 0;
     input_work_reset();
 }
 
@@ -231,6 +238,15 @@ void pacer_run(uint8_t *ctx) {
     nds_config_t *p = &((nds_t *)ctx)->config;
     nds_runtime_t *g = &((nds_t *)ctx)->runtime;
 
+    uint64_t clock;
+
+    time_now_microseconds(&clock);
+    if (last_run != 0 && clock - last_run > CLOCK_JUMP_US) {
+        pacer_init(ctx);
+        time_now_microseconds(&clock);
+    }
+    last_run = clock;
+
     int client_pacing = wifi_core_client_pacing();
     uint32_t step = pacing_step((nds_t *)ctx, 1, client_pacing || nds_control_requires_fixed_pacing());
 
@@ -238,9 +254,6 @@ void pacer_run(uint8_t *ctx) {
     uint32_t mode = p->frameskip_type;
     uint32_t lim  = p->frameskip_value;
 
-    uint64_t clock;
-
-    time_now_microseconds(&clock);
     uint64_t ref = clock * 3u - g->pacer_base;
     uint64_t prepaid = g->pacer_base == early_wait_base
         && g->pacer_accumulated == early_wait_accumulated
@@ -394,3 +407,4 @@ La34:
 }
 #undef DEFAULT_STEP
 #undef LATE_THRESHOLD
+#undef CLOCK_JUMP_US

@@ -362,7 +362,7 @@ extern void    *cart_header_logo_copy_20(unsigned char *dest, const unsigned cha
 extern int32_t  cart_slot2_load_gba(cart_t *p, const char *name_str);
 extern int      str_vsnprintf_limited_swapped_args(char *dest, size_t slen, size_t maxlen,
                                    const char *format, ...);
-extern uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t len);
+extern uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t have, uint32_t len);
 #define C_TABLE    0x484
 #define S_SAV      0x10ede4
 #define S_DSV      0x10edf7
@@ -416,7 +416,7 @@ uint64_t cart_boot_from_header(cart_t *ctx) {
     if (code == 0x23232323u) cart_homebrew_setup_argv(ctx);
     else ctx->argv_fd = -1;
     ctx->write_words_remaining = 0;
-    uint32_t crc = util_crc32_buffer_padded(h, HEADER);
+    uint32_t crc = util_crc32_buffer_padded(h, HEADER, HEADER);
 
     if (marks->boot_from_firmware != 0) {
 
@@ -474,7 +474,7 @@ uint64_t cart_boot_from_header(cart_t *ctx) {
     if (ctx->use_user_database != 0) ent = (game_database_entry_t *)db_find_cartridge_entry(&ctx->database[1], code, title);
     if (ent == 0)     ent = (game_database_entry_t *)db_find_cartridge_entry(&ctx->database[0], code, title);
     if (ent == 0) {
-        uint32_t k = util_crc32_buffer_padded(rom, cfg->size);
+        uint32_t k = util_crc32_buffer_padded(rom, cfg->secure_limit, cfg->size);
         ent = (game_database_entry_t *)util_bsearch_key_by_id(&ctx->database[0], k);
         if (ent == 0) {
             void *b = ((fn_malloc)sym_libc_malloc)(0x80000);
@@ -559,6 +559,10 @@ follows:
 
     if (size > 0x2000000u) { r = 0; goto end; }
     if (bus_regions_alloc(pram) == -1) { r = 0; goto end; }
+    if (size > cfg->secure_limit) {
+        memset((uint8_t *)((nds_t *)mod)->bus.slot2_rom + cfg->secure_limit, 0xff, size - cfg->secure_limit);
+        size = cfg->secure_limit;
+    }
     memcpy(((nds_t *)mod)->bus.slot2_rom, rom, size);
     r = 2;
     goto end;
@@ -579,8 +583,40 @@ end:
 #undef S_SRAM
 #undef PASS
 #undef EMPTY
-#undef HEADER
 #undef PATH
+
+#define ADDRESS_END UINT64_C(0x10000000)
+#define IO_START 0x04000000u
+#define IO_END 0x05000000u
+
+/* A file that is no game, or only the first part of one: the programs in its
+ * header are not in the file or have no place in memory. */
+static int cart_header_is_usable(const rom_image_t *rom) {
+    uint64_t end = rom->secure_limit;
+
+    if (end < HEADER)
+        return 0;
+    /* The last page of a mapped file is there to its end. */
+    if (rom->mapped)
+        end = (end + 0xfffu) & ~UINT64_C(0xfff);
+
+    for (unsigned at = 32; at <= 48; at += 16) {
+        uint64_t offset = rd32(rom->data + at), length = rd32(rom->data + at + 12);
+        uint64_t address = rd32(rom->data + at + 8);
+
+        if (length == 0)
+            continue;
+        if (offset + length > end || address + length > ADDRESS_END)
+            return 0;
+        if (address < IO_END && address + length > IO_START)
+            return 0;
+    }
+    return 1;
+}
+#undef HEADER
+#undef ADDRESS_END
+#undef IO_START
+#undef IO_END
 
 int cart_open_rom(cart_t *cart, char *path) {
 
@@ -619,7 +655,7 @@ int cart_open_rom(cart_t *cart, char *path) {
     }
 
     cart->rom = (rom_image_t *)f;
-    if (cart->rom->size < 0x200)
+    if (!cart_header_is_usable(cart->rom))
         return -1;
 
     {
@@ -813,7 +849,11 @@ void cart_command_execute(cart_t *ctx, uint32_t arg) {
             if (w >= 0x8000u) r = w;
             ctx->read_address = r;
             ctx->transfer_mode = 2;
-            if (r >= ctx->rom->secure_limit) {
+            /* A block over the end is whole with the rest of the last page, or
+             * the room behind an unpacked game. */
+            uint64_t end = ctx->rom->secure_limit;
+            end = ctx->rom->mapped ? (end + 0xfffu) & ~UINT64_C(0xfff) : end + ROM_ROOM;
+            if (r >= ctx->rom->secure_limit || r + (uint64_t)block * 4 > end) {
                 ctx->transfer_mode = 3;
                 ctx->data_word = 0xff;
             }

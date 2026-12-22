@@ -21,13 +21,13 @@ include(${CMAKE_CURRENT_LIST_DIR}/gpu/gpu3d/CMakeLists.txt)
 include(${CMAKE_CURRENT_LIST_DIR}/gpu/gpu3d/raster/CMakeLists.txt)
 include(${CMAKE_CURRENT_LIST_DIR}/memory/CMakeLists.txt)
 include(${CMAKE_CURRENT_LIST_DIR}/platform/CMakeLists.txt)
-# Platform selection: Android is the only platform today and remains the
-# default, with the identical source list as before. A future platform
-# adds its own directory here; selecting an unknown platform is an error
-# rather than a silent Android build.
-set(SEEDLESS_PLATFORM "android" CACHE STRING "Core platform layer")
-if(SEEDLESS_PLATFORM STREQUAL "android")
-    include(${CMAKE_CURRENT_LIST_DIR}/platform/android/CMakeLists.txt)
+# Platform selection: Android remains the default, with the identical source
+# list as before. Each platform has its own directory here; selecting an
+# unknown platform is an error rather than a silent Android build. Linux
+# callers use cmake/seedlessds-core.cmake, which sets this up.
+set(SEEDLESS_PLATFORM "android" CACHE STRING "Core platform layer: android or linux")
+if(SEEDLESS_PLATFORM MATCHES "^(android|linux)$")
+    include(${CMAKE_CURRENT_LIST_DIR}/platform/${SEEDLESS_PLATFORM}/CMakeLists.txt)
 else()
     message(FATAL_ERROR "Unknown SEEDLESS_PLATFORM: ${SEEDLESS_PLATFORM}")
 endif()

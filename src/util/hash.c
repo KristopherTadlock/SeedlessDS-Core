@@ -159,7 +159,9 @@ uint32_t util_crc32_file_stream(void *file, uint32_t size)
     return ~crc;
 }
 
-uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t len) {
+/* `len` bytes, of which data has the first `have`: a trimmed game's others are
+ * 0xff in the whole dump. */
+uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t have, uint32_t len) {
     const uint32_t *table = crc32_table;
 
     uint32_t pot = (len == 0) ? 0x80000000u
@@ -167,19 +169,18 @@ uint32_t util_crc32_buffer_padded(const unsigned char *data, uint32_t len) {
 
     uint32_t crc = 0xFFFFFFFFu;
     if (len != 0) {
-        const unsigned char *p = data;
-        uint32_t n = len;
-        do {
-            unsigned char b = *p++;
-            crc = table[(crc & 0xffu) ^ b] ^ (crc >> 8);
-        } while (--n != 0);
+        uint32_t n = 0;
+        for (; n < len && n < have; n++)
+            crc = table[(crc & 0xffu) ^ data[n]] ^ (crc >> 8);
+        for (; n < len; n++)
+            crc = table[(crc & 0xffu) ^ 0xffu] ^ (crc >> 8);
     }
 
     if (pot == len) return ~crc;
     uint32_t doubled = pot << 1;
     if (doubled == len) return ~crc;
 
-    unsigned char last = data[len - 1];
+    unsigned char last = have < len ? 0xffu : data[len - 1];
     uint32_t c = len - doubled;
     do {
         crc = table[(crc & 0xffu) ^ last] ^ (crc >> 8);

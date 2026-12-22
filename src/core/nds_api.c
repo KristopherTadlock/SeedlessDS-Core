@@ -4,6 +4,7 @@
 #include "hires_runtime.h"
 #include "blob_symbols.h"
 #include "seedlessds/nds.h"
+#include "seedlessds/platform.h"
 #include "seedlessds/script.h"
 #include "core/nds_state.h"
 #include "frontend/frontend.h"
@@ -20,7 +21,7 @@ nds_t *nds_create(const nds_platform_t *platform, uint32_t api_level,
     frontend_t *g = FRONTEND;
     uint64_t magic;
 
-    (void)platform;
+    platform_configure(platform);
 
     g->api_level = api_level;
     g->script_overrides_high = script_overrides_high;

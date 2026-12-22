@@ -1,7 +1,9 @@
 #ifndef RECON_SYMBOLS_H
 #define RECON_SYMBOLS_H
 extern void sym_gpu3d_raster_texel_unpack_nibbles(void) __asm__("gpu3d_raster_texel_unpack_nibbles");
+#if defined(__ANDROID__)
 extern void sym_libc___android_log_print(void) __asm__("__android_log_print");
+#endif
 extern void sym_libc__setjmp(void) __asm__("_setjmp");
 extern void sym_libc_bsearch(void) __asm__("bsearch");
 extern void sym_libc_close(void) __asm__("close");
@@ -108,7 +110,9 @@ extern void sym_libc_read(void) __asm__("read");
 extern void sym_libc_realloc(void) __asm__("realloc");
 extern void sym_libc_remove(void) __asm__("remove");
 extern void sym_libc_setpriority(void) __asm__("setpriority");
+#if defined(__ANDROID__)
 extern void sym_libc_slCreateEngine(void) __asm__("slCreateEngine");
+#endif
 extern void sym_libc_sscanf(void) __asm__("sscanf");
 extern void sym_libc_stat(void) __asm__("stat");
 extern void sym_libc_strcasecmp(void) __asm__("strcasecmp");

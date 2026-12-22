@@ -26,7 +26,7 @@ constexpr uint64_t interrupted_deadline = UINT64_MAX;
 
 uint64_t elapsed_ms()
 {
-#ifdef __ANDROID__
+#ifdef __linux__
     timespec now{};
     clock_gettime(CLOCK_BOOTTIME, &now);
     return uint64_t(now.tv_sec) * 1000 + uint64_t(now.tv_nsec) / 1000000;

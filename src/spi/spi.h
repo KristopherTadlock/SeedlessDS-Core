@@ -12,6 +12,8 @@ struct nds;
 #define SPI_MEMORY_SECTOR_BYTES (1u << SPI_MEMORY_SECTOR_SHIFT)
 #define TSC_MIC_SAMPLE_BIAS 0x8000u
 #define FIRMWARE_IMAGE_SIZE 0x40000u
+/* Frames until a save that could not be written is tried again. */
+#define SAVE_RETRY_FRAMES 600u
 
 typedef struct spi_memory {
     uint32_t dirty_sectors[SPI_MEMORY_DIRTY_WORDS];
@@ -32,7 +34,8 @@ typedef struct spi_memory {
     uint8_t write_whole_file;
     uint8_t footer_written;
     uint8_t has_footer;
-    uint8_t reserved_0[7];
+    uint8_t save_failed;
+    uint8_t reserved_0[6];
 } spi_memory_t;
 
 typedef struct spi_tsc {
