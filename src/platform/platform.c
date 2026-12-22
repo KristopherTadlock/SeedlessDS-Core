@@ -13,7 +13,9 @@
 #include "platform/linux/linux_platform.h"
 #endif
 
+#if !defined(SEEDLESS_PLATFORM_LINUX)
 typedef int (*fn_gettimeofday)(struct timeval *, void *);
+#endif
 typedef long (*fn_time)(long *);
 typedef struct tm *(*fn_localtime)(const long *);
 typedef int (*fn_usleep)(uint32_t);
@@ -21,11 +23,17 @@ typedef int (*fn_usleep)(uint32_t);
 static uint64_t default_now_us(void *user)
 {
     (void)user;
+#if defined(SEEDLESS_PLATFORM_LINUX)
+    /* It paces the frames, so it must not follow a clock that is set, nor count
+     * the time the device sleeps. */
+    return time_monotonic_microseconds();
+#else
     static fn_gettimeofday gtod;
     if (!gtod) gtod = (fn_gettimeofday)sym_libc_gettimeofday;
     struct timeval tv;
     gtod(&tv, NULL);
     return (uint64_t)tv.tv_sec * 1000000ULL + (uint64_t)tv.tv_usec;
+#endif
 }
 
 static int64_t default_now_seconds(void *user)
