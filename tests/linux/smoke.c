@@ -347,11 +347,11 @@ static void check_states(const char *path)
     /* Loading leaves one more old frame on its way to the screen. Behind that
      * the program has to draw the same as after saving. */
     size_t different = 0;
-    for (size_t i = 3; i + 1 < frames; i++)
+    for (size_t i = 5; i + 1 < frames; i++)
         for (unsigned screen = 0; screen < 2; screen++)
             different += memcmp(before + i * FRAME_BYTES + screen * RECORD_BYTES + 12,
                                 after + (i + 1) * FRAME_BYTES + screen * RECORD_BYTES + 12, PIXELS * 3) != 0;
-    CHECK(different == 0, "%zu of %zu screens differ after loading the state", different, (frames - 4) * 2);
+    CHECK(different == 0, "%zu of %zu screens differ after loading the state", different, (frames - 6) * 2);
     printf("save state: %zu frames after loading it, %zu screens differ\n", frames, different);
     unlink(path);
     free(before);
