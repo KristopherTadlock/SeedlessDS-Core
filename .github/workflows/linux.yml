@@ -69,6 +69,7 @@ jobs:
       # The reference: the Android build's compiler family. It also checks a
       # build without network, from archives that are already there.
       - name: Build with Clang, without network
+        if: always()
         run: |
           mkdir -p build/archives
           cp build/gcc/seedless_third_party/downloads/*.tar.* build/archives/
@@ -77,16 +78,17 @@ jobs:
             -DSEEDLESS_THIRD_PARTY_DIR="$PWD/build/archives"
           cmake --build build/clang > build/clang.log 2>&1 || { tail -100 build/clang.log; exit 1; }
       - name: Run the tests with the Clang build
+        if: always()
         run: sh tests/linux/run.sh build/clang app/app/src/main/assets out/clang
       - name: GCC and Clang draw the same frames
+        if: always()
         run: |
-          for name in single threads hires; do
-            gcc=$(sed -n 's/^frames: //p' out/gcc/$name.log)
-            clang=$(sed -n 's/^frames: //p' out/clang/$name.log)
-            echo "$name: $gcc $clang"
-            test -n "$gcc"
-            test "$gcc" = "$clang"
+          failed=0
+          for name in single threads threaded3d hires; do
+            echo "$name:"
+            python3 tests/linux/compare_frames.py out/gcc/$name.bin out/clang/$name.bin 280 || failed=1
           done
+          exit $failed
       - name: Keep the pictures and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -95,7 +97,6 @@ jobs:
           path: |
             out/*/*.png
             out/*/*.log
-            out/*/*.txt
             build/gcc.log
             build/clang.log
             build/gcc/smoke.nds
@@ -136,7 +137,7 @@ jobs:
           name: address-sanitizer
           path: |
             out/*.log
-            out/*.txt
+            out/*.png
             build.log
 
   # The Android build takes the same sources. It is built here with the app's

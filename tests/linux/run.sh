@@ -51,14 +51,18 @@ run() {
     fi
 }
 
+compare() {
+    echo "== frames: $1 and $2"
+    python3 "$here/compare_frames.py" "$output/$1.bin" "$output/$2.bin" $((frames - 20)) || failed=1
+}
+
 failed=0
 run single --gl
 run threads --threads 4 --gl
-run hires --threads 4 --hires --gl
+run threaded3d --threads 4 --threaded-3d
+run hires --threads 4 --threaded-3d --hires --gl
 
-# Threads must not change the picture.
-if [ "$(sed -n 's/^frames: //p' "$output/single.log")" != "$(sed -n 's/^frames: //p' "$output/threads.log")" ]; then
-    echo "the frames with and without threads differ"
-    failed=1
-fi
+# Threads that compose the picture must not change it. (Threaded 3D may: its 3D
+# layer is one frame older.)
+compare single threads
 exit $failed

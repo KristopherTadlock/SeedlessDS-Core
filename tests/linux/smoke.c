@@ -31,6 +31,7 @@
 #define FRAME_BYTES (RECORD_BYTES * 2)
 #define WAIT_SECONDS 90
 #define STATE_FRAMES 30
+#define SETTLE_FRAMES 20
 #define KEY_START (1u << 10)     /* the frontend's bit */
 #define DS_START (1u << 3)       /* the console's bit */
 #define FIXED_CLOCK 1000000000   /* September 2001 */
@@ -498,25 +499,13 @@ static void check_backup(void)
 }
 
 /* one game from start to end; the core wants nds_create() before each */
-static void write_hashes(unsigned number, const uint8_t *data, size_t frames)
-{
-    char path[PATH_MAX];
-    snprintf(path, sizeof path, "%s.session%u.txt", capture_path, number);
-    FILE *file = fopen(path, "w");
-    if (file == NULL)
-        return;
-    for (size_t i = 0; i < frames; i++)
-        fprintf(file, "%3zu %016llx\n", i, (unsigned long long)hash(data + i * FRAME_BYTES, 1));
-    fclose(file);
-}
-
 static uint64_t session(const nds_platform_t *platform, unsigned number)
 {
     char extra[PATH_MAX];
     pthread_t loader;
     uint8_t *data;
     size_t frames;
-    uint64_t value;
+    uint64_t value = 0;
 
     core = nds_create(platform, 0, 0);
     if (core == NULL)
@@ -531,9 +520,10 @@ static uint64_t session(const nds_platform_t *platform, unsigned number)
 
     frames = capture_stop(capture_path, &data);
     check_capture(data, frames);
-    /* leave out the last frames: how many are there depends on the threads */
-    value = hash(data, frames + 10 > frame_count ? frame_count - 10 : frames);
-    write_hashes(number, data, frames);
+    /* Leave out the first frames: a second start still has the picture of the
+     * first in its buffers. */
+    if (frames > frame_count - SETTLE_FRAMES)
+        value = hash(data + (frames - (frame_count - SETTLE_FRAMES)) * FRAME_BYTES, frame_count - SETTLE_FRAMES);
     free(data);
     check_results();
     if (number == 0) {
@@ -562,6 +552,7 @@ int main(int argc, char **argv)
         { "capture", required_argument, NULL, 'c' },
         { "frames", required_argument, NULL, 'f' },
         { "threads", required_argument, NULL, 't' },
+        { "threaded-3d", no_argument, NULL, '3' },
         { "hires", no_argument, NULL, 'h' },
         { "gl", no_argument, NULL, 'g' },
         { NULL, 0, NULL, 0 },
@@ -583,15 +574,16 @@ int main(int argc, char **argv)
         case 'f': frame_count = strtoull(optarg, NULL, 10); break;
         case 't':
             compose_threads = (unsigned)strtoul(optarg, NULL, 10);
-            config_bits |= (uint64_t)(compose_threads & 15u) << 16 | CONFIG_THREADED_3D;
+            config_bits |= (uint64_t)(compose_threads & 15u) << 16;
             break;
+        case '3': config_bits |= CONFIG_THREADED_3D; break;
         case 'h': config_bits |= CONFIG_HIRES_3D; break;
         case 'g': use_gl = 1; break;
         default: return 2;
         }
     if (rom_path == NULL || root_path == NULL || capture_path == NULL) {
         fprintf(stderr, "usage: %s --rom smoke.nds --root DIR --capture FILE"
-                " [--frames N] [--threads N] [--hires] [--gl]\n", argv[0]);
+                " [--frames N] [--threads N] [--threaded-3d] [--hires] [--gl]\n", argv[0]);
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
