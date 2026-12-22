@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-14 g++-14 clang lld ninja-build cmake \
-            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi
+            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi gdb
           gcc-14 --version
           clang --version
 
@@ -117,7 +117,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-14 g++-14 ninja-build cmake \
-            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi
+            zlib1g-dev libgles-dev libegl-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri gcc-arm-none-eabi gdb
       - name: Build with AddressSanitizer
         run: |
           cmake -S tests/linux -B build -G Ninja -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \

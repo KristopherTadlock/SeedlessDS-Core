@@ -306,6 +306,7 @@ static void test_sound(void)
     CHECK(heard[6] == 0 && heard[15] == 0);
 
     /* pausing keeps the queue, clearing empties it */
+    platform_audio_enqueue(&audio, first, 0);
     platform_audio_enqueue(&audio, first, sizeof first);
     platform_audio_play(&audio, 0);
     fill(NULL, heard, 2);

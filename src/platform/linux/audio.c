@@ -131,6 +131,8 @@ void platform_audio_clear(platform_audio_t *audio)
 void platform_audio_enqueue(platform_audio_t *audio, const void *samples, uint32_t bytes)
 {
     (void)audio;
+    if (bytes == 0)
+        return;
     pthread_mutex_lock(&output_mutex);
     if (output_count < output_capacity) {
         output_buffer_t *buffer = &output_queue[(output_head + output_count) % PLATFORM_AUDIO_BUFFERS];

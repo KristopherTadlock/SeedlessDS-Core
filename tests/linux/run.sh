@@ -4,7 +4,8 @@
 #   run.sh BUILD ASSETS OUTPUT
 #
 # ASSETS is app/src/main/assets of the SeedlessDS app: its replacement BIOS
-# files, game database and shaders. OUTPUT gets the captured frames.
+# files, game database and shaders. OUTPUT gets the captured frames. When gdb is
+# installed, a program that crashes or hangs leaves the stacks of its threads.
 set -eu
 
 here=$(dirname "$0")
@@ -14,7 +15,18 @@ output=$3
 frames=300
 
 mkdir -p "$output"
-"$build/platform_test"
+if command -v gdb > /dev/null; then
+    debug() {
+        gdb -batch -return-child-result -ex 'handle SIGUSR1 SIGPIPE nostop noprint' \
+            -ex run -ex 'info registers' -ex 'thread apply all bt 30' --args "$@"
+    }
+else
+    debug() {
+        "$@"
+    }
+fi
+
+timeout 300 "$build/platform_test"
 
 run() {
     name=$1
@@ -26,7 +38,7 @@ run() {
     cp "$assets/game_database.xml" "$assets/LC_default.dat" "$root/"
     cp -R "$assets/shaders" "$root/"
     echo "== smoke: $name"
-    if ! "$build/smoke" --rom "$build/smoke.nds" --root "$root" --capture "$output/$name.bin" \
+    if ! debug "$build/smoke" --rom "$build/smoke.nds" --root "$root" --capture "$output/$name.bin" \
             --frames $frames "$@" > "$output/$name.log" 2>&1; then
         cat "$output/$name.log"
         echo "smoke: $name failed"

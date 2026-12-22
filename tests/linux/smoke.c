@@ -29,7 +29,7 @@
 #define PIXELS (WIDTH * HEIGHT)
 #define RECORD_BYTES (12 + PIXELS * 3)
 #define FRAME_BYTES (RECORD_BYTES * 2)
-#define WAIT_SECONDS 240
+#define WAIT_SECONDS 90
 #define STATE_FRAMES 30
 #define KEY_START (1u << 10)     /* the frontend's bit */
 #define DS_START (1u << 3)       /* the console's bit */
