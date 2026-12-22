@@ -28,7 +28,10 @@ typedef struct rom_image {
     uint8_t unmapped_0[8];
     const uint8_t *data;
     uint32_t size;
-    uint32_t secure_limit;
+    uint32_t secure_limit;  /* the bytes that data has: fewer than size when trimmed */
+    uint32_t archive;
+    uint8_t mapped;         /* the file itself, not memory with an unpacked copy */
+    uint8_t unmapped_1[3];
 } rom_image_t;
 
 typedef struct slot2_sensor {

@@ -168,7 +168,11 @@ void *archive_open_rom(const char *path, const char *cache,
     if (data_p == 0) { c_free(b); return 0; }
 
     uint32_t len = *(uint32_t *)(b + 16);
-    if (len == 0) { c_free(b); return 0; }
+    if (len < 0x200) { /* shorter than a header, which is read below */
+        if (cache == 0) c_free(data_p);
+        c_free(b);
+        return 0;
+    }
     *(uint8_t *)(b + 28) = 0;
     *(uint32_t *)(b + 20) = len;
 
@@ -1686,6 +1690,8 @@ int32_t archive_zip_find_entry(int32_t descriptor, const char *name,
             uint32_t is_zero;
             uint32_t outside;
 
+            if (size - offset_local < 30) /* the fixed part of the local header */
+                goto cleanup;
             if (rd32((const void *)local) != UINT32_C(0x04034b50))
                 goto cleanup;
 

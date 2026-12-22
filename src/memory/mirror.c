@@ -283,13 +283,15 @@ uint32_t mirror_write_block_via_regions(unsigned char *table, void *ctx, uint32_
         (void *(*)(void *, const void *, uint64_t))sym_libc_memcpy;
 
     uint32_t accumulated = 0;
-    void (*perword)(void *, uint32_t, uint32_t) = 0;
 
     for (;;) {
+        void (*perword)(void *, uint32_t, uint32_t) = 0;
         uint32_t ireg = dir >> 23;
+        if (ireg >= BUS_ARM9_REGIONS) /* no memory there, nor in the table */
+            return accumulated;
         unsigned char *e = table + (uint64_t)ireg * 96;
         uint32_t mask = *(uint32_t *)e;
-        uint32_t size = mask + 1;
+        uint32_t size = mask + 1 - (dir & mask); /* to the end of the region's memory */
 
         void *(*before)(void *, void *, uint32_t) =
             *(void *(**)(void *, void *, uint32_t))(e + 72);
@@ -325,14 +327,15 @@ uint32_t mirror_write_block_via_regions(unsigned char *table, void *ctx, uint32_
         } else if (perword == 0) {
             dir += chunk;
             origin += chunk;
-        } else if (chunk != 0) {
-            do {
-                uint32_t v = *(uint32_t *)origin;
-                origin += 4;
-                perword(ctx, dir & mask, v);
-                chunk -= 4;
-                dir += 4;
-            } while (chunk != 0);
+        } else {
+            /* whole words; the rest of a last one goes nowhere */
+            for (uint32_t at = 0; chunk - at >= 4; at += 4) {
+                uint32_t v;
+                memcpy(&v, origin + at, 4);
+                perword(ctx, (dir + at) & mask, v);
+            }
+            dir += chunk;
+            origin += chunk;
         }
 
         if (remaining == 0)

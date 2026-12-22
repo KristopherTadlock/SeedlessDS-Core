@@ -579,24 +579,40 @@ end:
 #undef S_SRAM
 #undef PASS
 #undef EMPTY
-#undef HEADER
 #undef PATH
+
+#define ADDRESS_END UINT64_C(0x10000000)
+#define IO_START 0x04000000u
+#define IO_END 0x05000000u
 
 /* A file that is no game, or only the first part of one: the programs in its
  * header are not in the file or have no place in memory. */
 static int cart_header_is_usable(const rom_image_t *rom) {
+    uint64_t end = rom->secure_limit;
+
+    if (end < HEADER)
+        return 0;
     /* The last page of a mapped file is there to its end. */
-    const uint64_t end = ((uint64_t)rom->size + 0xfffu) & ~UINT64_C(0xfff);
+    if (rom->mapped)
+        end = (end + 0xfffu) & ~UINT64_C(0xfff);
 
     for (unsigned at = 32; at <= 48; at += 16) {
         uint64_t offset = rd32(rom->data + at), length = rd32(rom->data + at + 12);
-        uint32_t address = rd32(rom->data + at + 8);
+        uint64_t address = rd32(rom->data + at + 8);
 
-        if (length != 0 && (offset + length > end || address >= 0x10000000u))
+        if (length == 0)
+            continue;
+        if (offset + length > end || address + length > ADDRESS_END)
+            return 0;
+        if (address < IO_END && address + length > IO_START)
             return 0;
     }
     return 1;
 }
+#undef HEADER
+#undef ADDRESS_END
+#undef IO_START
+#undef IO_END
 
 int cart_open_rom(cart_t *cart, char *path) {
 
@@ -635,7 +651,7 @@ int cart_open_rom(cart_t *cart, char *path) {
     }
 
     cart->rom = (rom_image_t *)f;
-    if (cart->rom->size < 0x200 || !cart_header_is_usable(cart->rom))
+    if (!cart_header_is_usable(cart->rom))
         return -1;
 
     {
